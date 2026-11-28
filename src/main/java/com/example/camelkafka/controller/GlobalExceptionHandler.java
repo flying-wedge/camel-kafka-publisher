@@ -1,0 +1,179 @@
+package com.example.camelkafka.controller;
+
+import com.example.camelkafka.api.MdcKeys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Provides RFC 7807 Problem Details for request failures that are not already
+ * represented by a domain response.
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    /** Problem detail property carrying field validation errors. */
+    public static final String PROPERTY_ERRORS = "errors";
+
+    /** Problem detail property carrying the correlation identifier on a 500. */
+    public static final String PROPERTY_CORRELATION_ID = "correlationId";
+
+    private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * Creates the exception handler.
+     */
+    public GlobalExceptionHandler() {
+        // Spring instantiates this advice.
+    }
+
+    /**
+     * Handles bean-validation failures.
+     *
+     * @param ex validation exception
+     * @return 400 Problem Details with field errors
+     */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            errors.put(fieldError.getField(), fieldError.getDefaultMessage());
+        }
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "Request validation failed");
+        problem.setTitle("Validation failed");
+        problem.setProperty(PROPERTY_ERRORS, errors);
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /**
+     * Handles malformed or unreadable request bodies.
+     *
+     * @param ex parse exception
+     * @return 400 Problem Details
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ProblemDetail> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "Request body is missing or malformed");
+        problem.setTitle("Invalid request body");
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /**
+     * Handles values that cannot be converted to the expected parameter type.
+     *
+     * @param ex type mismatch exception
+     * @return 400 Problem Details naming the offending parameter
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "Parameter '" + ex.getName() + "' has an invalid value");
+        problem.setTitle("Invalid request parameter");
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /**
+     * Handles an unsupported HTTP method without falling back to a 500.
+     *
+     * @param ex method-not-supported exception
+     * @return 405 Problem Details
+     */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.METHOD_NOT_ALLOWED,
+                "HTTP method " + ex.getMethod() + " is not supported for this resource");
+        problem.setTitle("Method not allowed");
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(problem);
+    }
+
+    /**
+     * Handles an unsupported request content type.
+     *
+     * @param ex media-type exception
+     * @return 415 Problem Details
+     */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Content type " + ex.getContentType() + " is not supported");
+        problem.setTitle("Unsupported media type");
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).body(problem);
+    }
+
+    /**
+     * Keeps missing static resources and paths on HTTP 404.
+     *
+     * @param ex missing-resource exception
+     * @return 404 Problem Details
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ProblemDetail> handleMissingResource(NoResourceFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND,
+                "No resource found for " + ex.getResourcePath());
+        problem.setTitle("Not found");
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
+    }
+
+    /**
+     * Preserves the status of a {@link ResponseStatusException}.
+     *
+     * @param ex response status exception
+     * @return Problem Details with the original status
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatusCode(),
+                ex.getReason() == null ? "Request failed" : ex.getReason());
+        problem.setTitle(ex.getStatusCode().toString());
+        return ResponseEntity.status(ex.getStatusCode()).body(problem);
+    }
+
+    /**
+     * Returns sanitized Problem Details for unexpected failures and preserves
+     * the status of Spring exceptions that implement {@link ErrorResponse}.
+     *
+     * <p>Exception messages are logged with the correlation identifier but are
+     * never returned to the caller.</p>
+     *
+     * @param ex unexpected exception
+     * @return original status for framework errors, otherwise 500
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex) {
+        if (ex instanceof ErrorResponse errorResponse) {
+            return ResponseEntity.status(errorResponse.getStatusCode()).body(errorResponse.getBody());
+        }
+
+        String correlationId = MDC.get(MdcKeys.CORRELATION_ID);
+        LOG.error("request_failed correlationId={} type={} reason={}",
+                correlationId, ex.getClass().getName(), ex.getMessage(), ex);
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
+                "Unexpected server error");
+        problem.setTitle("Internal server error");
+        if (correlationId != null && !correlationId.isBlank()) {
+            problem.setProperty(PROPERTY_CORRELATION_ID, correlationId);
+        }
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(problem);
+    }
+}

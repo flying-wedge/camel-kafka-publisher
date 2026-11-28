@@ -1,0 +1,478 @@
+{
+  "info": {
+    "_postman_id": "b7e4c8e2-6f0a-4d3a-9b3e-9f5b8c1d2a10",
+    "name": "Camel Kafka Publisher",
+    "description": "Publish events through the Camel Kafka middleware and inspect admin metrics, observability and documentation endpoints.\n\nSet the baseUrl collection/environment variable to http://localhost:8080.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8080"},
+    {"key": "adminUser", "value": "admin"},
+    {"key": "adminPassword", "value": "admin123"},
+    {"key": "userUser", "value": "user"},
+    {"key": "userPassword", "value": "user123"},
+    {"key": "lastCorrelationId", "value": ""}
+  ],
+  "item": [
+    {
+      "name": "01 - Health and Documentation",
+      "item": [
+        {
+          "name": "Public health projection",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/observability/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Service reports UP', () => pm.expect(body.status).to.eql('UP'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Actuator health is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OpenAPI JSON",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v3/api-docs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const doc = pm.response.json();",
+                  "pm.test('Event publishing path documented', () => pm.expect(doc.paths).to.have.property('/api/v1/events/publish'));",
+                  "pm.test('Observability path documented', () => pm.expect(doc.paths).to.have.property('/api/v1/admin/observability'));",
+                  "pm.test('Basic auth scheme documented', () => pm.expect(doc.components.securitySchemes).to.have.property('basicAuth'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Swagger UI",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/swagger-ui/index.html"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Swagger UI is served', () => pm.expect(pm.response.text()).to.include('Swagger UI'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prometheus scrape",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/prometheus"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('JVM metrics are exported', () => pm.expect(pm.response.text()).to.include('jvm_'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Publish Events",
+      "item": [
+        {
+          "name": "Publish order event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-Correlation-ID", "value": "{{$guid}}"}
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"ORDER_CREATED\",\n  \"topic\": \"events.orders\",\n  \"key\": \"ORD-{{$randomInt}}\",\n  \"source\": \"postman\",\n  \"payload\": {\n    \"orderId\": \"ORD-10023\",\n    \"customerId\": \"CUST-491\",\n    \"amount\": 149.99,\n    \"currency\": \"USD\"\n  },\n  \"metadata\": {\n    \"region\": \"us-east-1\",\n    \"version\": \"1.0\"\n  }\n}",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Publication succeeded', () => pm.expect(body.status).to.eql('SUCCESS'));",
+                  "pm.test('Correlation id returned', () => pm.expect(body.correlationId).to.be.a('string'));",
+                  "pm.collectionVariables.set('lastCorrelationId', body.correlationId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Publish payment event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-Correlation-ID", "value": "{{$guid}}"}
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"PAYMENT_CAPTURED\",\n  \"topic\": \"events.payments\",\n  \"key\": \"PAY-{{$randomInt}}\",\n  \"source\": \"postman\",\n  \"payload\": {\n    \"paymentId\": \"PAY-88421\",\n    \"amount\": 149.99,\n    \"currency\": \"USD\",\n    \"status\": \"APPROVED\"\n  }\n}",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Publication succeeded', () => pm.expect(pm.response.json().status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Publish using default topic",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"USER_SIGNUP\",\n  \"key\": \"USR-{{$randomInt}}\",\n  \"source\": \"postman\",\n  \"payload\": {\n    \"userId\": \"USR-501\",\n    \"email\": \"new.user@example.com\",\n    \"tier\": \"STANDARD\"\n  }\n}",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Default topic used', () => pm.expect(body.topic).to.eql('events.general'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Publish batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"eventType\": \"ORDER_PLACED\",\n    \"topic\": \"events.orders\",\n    \"key\": \"ORD-{{$randomInt}}\",\n    \"payload\": {\"item\": \"laptop\", \"price\": 1200}\n  },\n  {\n    \"eventType\": \"INVENTORY_ALERT\",\n    \"topic\": \"events.inventory\",\n    \"key\": \"SKU-{{$randomInt}}\",\n    \"payload\": {\"sku\": \"SKU-9871\", \"currentStock\": 3, \"threshold\": 10}\n  }\n]",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish/batch"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Two results returned', () => pm.expect(body).to.be.an('array').with.lengthOf(2));",
+                  "pm.test('Both events succeeded', () => body.forEach(result => pm.expect(result.status).to.eql('SUCCESS')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Validation failure (400 demo)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"topic\": \"events.orders\",\n  \"payload\": {\"orderId\": \"missing-event-type\"}\n}",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unauthenticated publish (401 demo)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"ORDER_CREATED\",\n  \"payload\": {\"orderId\": \"no-credentials\"}\n}",
+              "options": {"raw": {"language": "json"}}
+            },
+            "url": "{{baseUrl}}/api/v1/events/publish"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Admin and Observability",
+      "item": [
+        {
+          "name": "Get metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{adminUser}}", "type": "string"},
+                {"key": "password", "value": "{{adminPassword}}", "type": "string"}
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/admin/metrics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Metrics contain totals', () => pm.expect(body).to.have.property('totalProcessed'));",
+                  "pm.test('Metrics contain latency percentiles', () => pm.expect(body).to.have.property('p95LatencyMs'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get observability snapshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{adminUser}}", "type": "string"},
+                {"key": "password", "value": "{{adminPassword}}", "type": "string"}
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/admin/observability"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Camel is started', () => pm.expect(body.camelStatus).to.eql('Started'));",
+                  "pm.test('Component health is present', () => pm.expect(body.components).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset metrics",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{adminUser}}", "type": "string"},
+                {"key": "password", "value": "{{adminPassword}}", "type": "string"}
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/admin/metrics/reset"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Reset succeeded', () => pm.expect(pm.response.json().status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin dashboard HTML",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{adminUser}}", "type": "string"},
+                {"key": "password", "value": "{{adminPassword}}", "type": "string"}
+              ]
+            },
+            "url": "{{baseUrl}}/admin/dashboard"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Dashboard is rendered', () => pm.expect(pm.response.text()).to.include('Apache Camel Kafka Middleware'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Regular user metrics access (403 demo)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {"key": "username", "value": "{{userUser}}", "type": "string"},
+                {"key": "password", "value": "{{userPassword}}", "type": "string"}
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/admin/metrics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: camel-kafka-config
+  namespace: camel-kafka
+data:
+  SPRING_PROFILES_ACTIVE: prod
+  APP_NAME: camel-kafka-publisher
+  APP_ENV: prod
+  KAFKA_BROKERS: kafka-bootstrap.kafka.svc.cluster.local:9092
+  DEFAULT_TOPIC: events.general
+  KAFKA_DLQ_TOPIC: events.dlq
+  KAFKA_ALLOWED_TOPIC_PATTERN: "^[a-zA-Z0-9._-]+$"
+  KAFKA_SECURITY_PROTOCOL: SASL_SSL
+  KAFKA_SASL_MECHANISM: PLAIN
+  MANAGEMENT_ENDPOINTS: health,prometheus
+  MANAGEMENT_HEALTH_DETAILS: never
+  RATE_LIMIT_ENABLED: "true"
+  RATE_LIMIT_PER_MINUTE: "1200"
+  MAX_REQUEST_BYTES: "1048576"
+  MAX_BATCH_SIZE: "100"
+  ALLOW_METRICS_RESET: "false"
+  TRUST_FORWARDED_FOR: "true"
+  LOG_LEVEL_ROOT: INFO
+  LOG_LEVEL_APP: INFO
+  LOG_LEVEL_CAMEL: INFO

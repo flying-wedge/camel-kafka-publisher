@@ -1,0 +1,118 @@
+package com.example.camelkafka.controller;
+
+import com.example.camelkafka.api.ApiPaths;
+import com.example.camelkafka.api.ApiSecurity;
+import com.example.camelkafka.api.ApiTags;
+import com.example.camelkafka.api.AppStatus;
+import com.example.camelkafka.config.SecurityHardeningProperties;
+import com.example.camelkafka.model.DashboardMetrics;
+import com.example.camelkafka.service.MessageMetricsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+
+/**
+ * Administrative REST API for aggregated message metrics.
+ *
+ * <p>Both endpoints are protected by the {@code ROLE_ADMIN} rule configured in
+ * {@link com.example.camelkafka.config.SecurityConfig}.</p>
+ */
+@RestController
+@RequestMapping(ApiPaths.ADMIN)
+@Tag(name = ApiTags.ADMIN_METRICS, description = "Aggregated message-processing metrics")
+public class AdminMetricsRestController {
+
+    /** Response key carrying the operation status. */
+    public static final String RESPONSE_STATUS = "status";
+
+    /** Response key carrying the human-readable message. */
+    public static final String RESPONSE_MESSAGE = "message";
+
+    /** Confirmation message returned after a reset. */
+    public static final String MESSAGE_METRICS_RESET = "Message processing metrics have been reset";
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminMetricsRestController.class);
+
+    private final MessageMetricsService metricsService;
+    private final SecurityHardeningProperties hardeningProperties;
+
+    /**
+     * Creates the controller.
+     *
+     * @param metricsService source of message-processing metrics
+     * @param hardeningProperties request-protection settings
+     */
+    public AdminMetricsRestController(MessageMetricsService metricsService,
+                                      SecurityHardeningProperties hardeningProperties) {
+        this.metricsService = metricsService;
+        this.hardeningProperties = hardeningProperties;
+    }
+
+    /**
+     * Returns the current aggregated metrics snapshot.
+     *
+     * @return message-processing statistics
+     */
+    @Operation(
+            summary = "Get message-processing metrics",
+            description = "Returns totals, success/failure rates, latency percentiles, throughput, "
+                    + "event/topic distributions and recent message history.",
+            security = @SecurityRequirement(name = ApiSecurity.SCHEME_BASIC_AUTH))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Current metrics snapshot",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = DashboardMetrics.class))),
+            @ApiResponse(responseCode = "401", description = "Missing or invalid credentials"),
+            @ApiResponse(responseCode = "403", description = "Authenticated user lacks ROLE_ADMIN")
+    })
+    @GetMapping(ApiPaths.ADMIN_METRICS)
+    public ResponseEntity<DashboardMetrics> getMetrics() {
+        DashboardMetrics metrics = metricsService.getDashboardMetrics();
+        LOG.debug("admin_metrics_served processed={} succeeded={} failed={}",
+                metrics.getTotalProcessed(), metrics.getTotalSucceeded(), metrics.getTotalFailed());
+        return ResponseEntity.ok(metrics);
+    }
+
+    /**
+     * Resets all in-memory message counters and history.
+     *
+     * @return confirmation payload
+     */
+    @Operation(
+            summary = "Reset in-memory metrics",
+            description = "Clears counters, distributions, latency samples and recent history. "
+                    + "Micrometer/Prometheus counters remain monotonic.",
+            security = @SecurityRequirement(name = ApiSecurity.SCHEME_BASIC_AUTH))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Metrics reset"),
+            @ApiResponse(responseCode = "401", description = "Missing or invalid credentials"),
+            @ApiResponse(responseCode = "403", description = "Authenticated user lacks ROLE_ADMIN")
+    })
+    @PostMapping(ApiPaths.ADMIN_METRICS_RESET)
+    public ResponseEntity<Map<String, Object>> resetMetrics() {
+        if (!hardeningProperties.isAllowMetricsReset()) {
+            LOG.warn("admin_metrics_reset_rejected reason=disabled");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        metricsService.resetMetrics();
+        LOG.info("admin_metrics_reset");
+        return ResponseEntity.ok(Map.of(
+                RESPONSE_STATUS, AppStatus.SUCCESS,
+                RESPONSE_MESSAGE, MESSAGE_METRICS_RESET
+        ));
+    }
+}

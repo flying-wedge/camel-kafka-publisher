@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration scan="false">
+
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name"
+                    defaultValue="camel-kafka-publisher"/>
+    <springProperty scope="context" name="APP_VERSION" source="app.version"
+                    defaultValue="1.0.0-SNAPSHOT"/>
+    <springProperty scope="context" name="APP_ENVIRONMENT" source="app.environment"
+                    defaultValue="local"/>
+
+    <!--
+      Structured (JSON) console logging is the default. Every line is a single JSON object
+      with stable top-level fields plus MDC keys such as correlationId.
+    -->
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <timeZone>UTC</timeZone>
+            <!-- Context properties are already emitted through customFields. -->
+            <includeContext>false</includeContext>
+            <customFields>{"application":"${APP_NAME}","version":"${APP_VERSION}","environment":"${APP_ENVIRONMENT}"}</customFields>
+            <includeMdcKeyName>correlationId</includeMdcKeyName>
+            <includeMdcKeyName>eventType</includeMdcKeyName>
+            <includeMdcKeyName>topic</includeMdcKeyName>
+            <includeMdcKeyName>httpMethod</includeMdcKeyName>
+            <includeMdcKeyName>httpPath</includeMdcKeyName>
+            <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+                <maxDepthPerThrowable>30</maxDepthPerThrowable>
+                <maxLength>8192</maxLength>
+                <shortenedClassNameLength>40</shortenedClassNameLength>
+                <rootCauseFirst>true</rootCauseFirst>
+            </throwableConverter>
+        </encoder>
+    </appender>
+
+    <!-- Human-readable fallback: run with spring.profiles.active=plain. -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] [%X{correlationId:-no-cid}] %logger{40} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <springProfile name="plain">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="!plain">
+        <root level="INFO">
+            <appender-ref ref="JSON"/>
+        </root>
+    </springProfile>
+
+    <logger name="com.example.camelkafka" level="INFO"/>
+</configuration>

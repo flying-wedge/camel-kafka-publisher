@@ -1,0 +1,91 @@
+package com.example.camelkafka.integration;
+
+import com.example.camelkafka.model.PublishRequest;
+import com.example.camelkafka.model.PublishResponse;
+import com.example.camelkafka.service.EventPublisherService;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Verifies the real Kafka producer path against a Testcontainers broker.
+ *
+ * <p>The test is skipped automatically when Docker is not available, so plain
+ * local builds still work. CI runners execute it with Docker.</p>
+ */
+@SpringBootTest
+@Testcontainers(disabledWithoutDocker = true)
+@TestPropertySource(properties = {
+        "app.kafka.default-topic=events.testcontainers",
+        "app.publishing.max-redeliveries=0",
+        "app.publishing.allowed-topic-pattern=.*"
+})
+@DisplayName("Integration Tests - Testcontainers Kafka")
+class KafkaTestcontainersIntegrationTest {
+
+    @Container
+    private static final KafkaContainer KAFKA = new KafkaContainer(
+            DockerImageName.parse("confluentinc/cp-kafka:7.6.1"))
+            .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "true");
+
+    @DynamicPropertySource
+    static void kafkaProperties(DynamicPropertyRegistry registry) {
+        registry.add("camel.component.kafka.brokers", KAFKA::getBootstrapServers);
+    }
+
+    @Autowired
+    private EventPublisherService publisherService;
+
+    @Test
+    @DisplayName("Publishes and consumes an event through a real broker")
+    void publishesAndConsumesThroughTestcontainers() {
+        String topic = "events.testcontainers";
+        String marker = "TESTCONTAINERS_VERIFY";
+
+        PublishResponse response = publisherService.publishEvent(
+                new PublishRequest(marker, topic, "tc-key", Map.of("source", "testcontainers")));
+
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        assertThat(response.getTopic()).isEqualTo(topic);
+
+        Properties consumerProperties = new Properties();
+        consumerProperties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
+        consumerProperties.put(ConsumerConfig.GROUP_ID_CONFIG, "testcontainers-group-" + System.nanoTime());
+        consumerProperties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        consumerProperties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        consumerProperties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProperties)) {
+            consumer.subscribe(List.of(topic));
+            String received = null;
+            long deadline = System.currentTimeMillis() + 15_000L;
+            while (System.currentTimeMillis() < deadline && received == null) {
+                ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
+                if (!records.isEmpty()) {
+                    received = records.iterator().next().value();
+                }
+            }
+            assertThat(received).isNotNull();
+            assertThat(received).contains(marker).contains("testcontainers");
+        }
+    }
+}

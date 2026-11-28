@@ -1,0 +1,77 @@
+package com.example.camelkafka.unit;
+
+import com.example.camelkafka.controller.AdminMetricsRestController;
+import com.example.camelkafka.config.SecurityHardeningProperties;
+import com.example.camelkafka.model.DashboardMetrics;
+import com.example.camelkafka.service.MessageMetricsService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@ExtendWith(MockitoExtension.class)
+class AdminMetricsRestControllerTest {
+
+    private MockMvc mockMvc;
+
+    @Mock
+    private MessageMetricsService metricsService;
+
+    @Mock
+    private SecurityHardeningProperties hardeningProperties;
+
+    @InjectMocks
+    private AdminMetricsRestController controller;
+
+    @BeforeEach
+    void setUp() {
+        org.mockito.Mockito.lenient().when(hardeningProperties.isAllowMetricsReset()).thenReturn(true);
+        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+    }
+
+    @Test
+    void testGetMetrics() throws Exception {
+        DashboardMetrics metrics = new DashboardMetrics();
+        metrics.setTotalProcessed(42);
+        metrics.setTotalSucceeded(40);
+        metrics.setTotalFailed(2);
+        metrics.setSuccessRatePercent(95.24);
+
+        when(metricsService.getDashboardMetrics()).thenReturn(metrics);
+
+        mockMvc.perform(get("/api/v1/admin/metrics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalProcessed").value(42))
+                .andExpect(jsonPath("$.totalSucceeded").value(40))
+                .andExpect(jsonPath("$.totalFailed").value(2))
+                .andExpect(jsonPath("$.successRatePercent").value(95.24));
+    }
+
+    @Test
+    void testResetMetrics() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/metrics/reset"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        verify(metricsService).resetMetrics();
+    }
+
+    @Test
+    void testResetMetricsDisabledReturnsForbidden() throws Exception {
+        when(hardeningProperties.isAllowMetricsReset()).thenReturn(false);
+
+        mockMvc.perform(post("/api/v1/admin/metrics/reset"))
+                .andExpect(status().isForbidden());
+    }
+}

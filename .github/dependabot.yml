@@ -1,0 +1,25 @@
+version: 2
+
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      spring-and-camel:
+        patterns:
+          - "org.springframework*"
+          - "org.apache.camel*"
+      observability:
+        patterns:
+          - "io.micrometer*"
+          - "io.opentelemetry*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

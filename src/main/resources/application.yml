@@ -1,0 +1,129 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: ${SERVER_SHUTDOWN:graceful}
+  error:
+    include-message: ${SERVER_ERROR_INCLUDE_MESSAGE:never}
+    include-stacktrace: never
+    include-binding-errors: never
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: ${SESSION_COOKIE_SAME_SITE:lax}
+        secure: ${SESSION_COOKIE_SECURE:false}
+
+spring:
+  application:
+    name: ${APP_NAME:camel-kafka-publisher}
+  thymeleaf:
+    cache: ${THYMELEAF_CACHE:false}
+    mode: ${THYMELEAF_MODE:HTML}
+  lifecycle:
+    timeout-per-shutdown-phase: ${SHUTDOWN_TIMEOUT:20s}
+
+camel:
+  springboot:
+    name: ${CAMEL_CONTEXT_NAME:CamelKafkaApplication}
+    main-run-controller: ${CAMEL_MAIN_RUN_CONTROLLER:true}
+  main:
+    # Propagate the servlet correlation id (and other custom keys) through asynchronous Camel routes.
+    use-mdc-logging: ${CAMEL_MDC_LOGGING:true}
+    mdc-logging-keys-pattern: "${CAMEL_MDC_KEYS:*}"
+  component:
+    kafka:
+      brokers: ${KAFKA_BROKERS:localhost:9092}
+      retries: ${KAFKA_RETRIES:3}
+      request-required-acks: ${KAFKA_ACKS:all}
+      additional-properties:
+        client.id: ${KAFKA_CLIENT_ID:camel-kafka-producer}
+        compression.type: ${KAFKA_COMPRESSION_TYPE:snappy}
+        enable.idempotence: ${KAFKA_ENABLE_IDEMPOTENCE:true}
+        max.in.flight.requests.per.connection: ${KAFKA_MAX_IN_FLIGHT:5}
+        delivery.timeout.ms: ${KAFKA_DELIVERY_TIMEOUT_MS:120000}
+        linger.ms: ${KAFKA_LINGER_MS:5}
+        batch.size: ${KAFKA_BATCH_SIZE:16384}
+
+app:
+  version: ${APP_VERSION:@project.version@}
+  environment: ${APP_ENV:local}
+  kafka:
+    default-topic: ${DEFAULT_TOPIC:events.general}
+    dead-letter-endpoint: ${KAFKA_DLQ_ENDPOINT:log:dead-letter-queue?level=WARN&showAll=true}
+    health-timeout-ms: ${KAFKA_HEALTH_TIMEOUT_MS:3000}
+  publishing:
+    allowed-topic-pattern: "${ALLOWED_TOPIC_PATTERN:.*}"
+    max-batch-size: ${MAX_BATCH_SIZE:100}
+    max-redeliveries: ${KAFKA_MAX_REDELIVERIES:3}
+    redelivery-delay-ms: ${KAFKA_REDELIVERY_DELAY_MS:500}
+    redelivery-backoff-multiplier: ${KAFKA_REDELIVERY_BACKOFF_MULTIPLIER:2.0}
+  security:
+    admin:
+      username: ${APP_SECURITY_ADMIN_USERNAME:admin}
+      password: ${APP_SECURITY_ADMIN_PASSWORD:admin123}
+      roles: ${APP_SECURITY_ADMIN_ROLES:ADMIN,USER}
+    user:
+      username: ${APP_SECURITY_USER_USERNAME:user}
+      password: ${APP_SECURITY_USER_PASSWORD:user123}
+      roles: ${APP_SECURITY_USER_ROLES:USER}
+    hardening:
+      rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
+      max-requests-per-minute: ${RATE_LIMIT_PER_MINUTE:600}
+      max-request-bytes: ${MAX_REQUEST_BYTES:1048576}
+      allow-metrics-reset: ${ALLOW_METRICS_RESET:true}
+      trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}
+  observability:
+    snapshot-cache-ms: ${OBSERVABILITY_CACHE_MS:1000}
+  ui:
+    refresh-interval-ms: ${UI_REFRESH_INTERVAL_MS:3000}
+  openapi:
+    title: ${APP_OPENAPI_TITLE:Camel Kafka Publisher API}
+    description: ${APP_OPENAPI_DESCRIPTION:Spring Boot and Apache Camel middleware that validates, enriches and publishes events to Apache Kafka. Event endpoints require ROLE_USER or ROLE_ADMIN; admin metrics and observability endpoints require ROLE_ADMIN.}
+    server-url: "${APP_BASE_URL:/}"
+    contact-name: ${APP_CONTACT_NAME:Camel Kafka Publisher}
+    contact-url: ${APP_CONTACT_URL:https://github.com/}
+    license-name: ${APP_LICENSE_NAME:Apache License 2.0}
+    license-url: ${APP_LICENSE_URL:https://www.apache.org/licenses/LICENSE-2.0}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: ${MANAGEMENT_ENDPOINTS:health,info,metrics,prometheus}
+  endpoint:
+    health:
+      show-details: ${MANAGEMENT_HEALTH_DETAILS:always}
+      probes:
+        enabled: ${MANAGEMENT_HEALTH_PROBES:true}
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,camelKafka,kafkaConnectivity
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  info:
+    env:
+      enabled: ${MANAGEMENT_INFO_ENV:true}
+
+info:
+  app:
+    name: ${spring.application.name}
+    version: ${app.version}
+    description: ${APP_INFO_DESCRIPTION:Apache Camel Kafka event publishing middleware}
+
+logging:
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.example.camelkafka: ${LOG_LEVEL_APP:INFO}
+    org.apache.camel: ${LOG_LEVEL_CAMEL:INFO}
+
+springdoc:
+  api-docs:
+    path: ${SPRINGDOC_API_DOCS_PATH:/v3/api-docs}
+  swagger-ui:
+    path: ${SPRINGDOC_SWAGGER_UI_PATH:/swagger-ui.html}
+    operations-sorter: ${SPRINGDOC_OPERATIONS_SORTER:method}
+    tags-sorter: ${SPRINGDOC_TAGS_SORTER:alpha}
+    display-request-duration: ${SPRINGDOC_DISPLAY_REQUEST_DURATION:true}
+  show-actuator: ${SPRINGDOC_SHOW_ACTUATOR:false}

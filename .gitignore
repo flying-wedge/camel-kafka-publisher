@@ -1,0 +1,60 @@
+# Build output
+target/
+build/
+out/
+*.class
+
+# Maven wrapper downloads
+.mvn/wrapper/maven-wrapper.jar
+
+# Test and coverage artefacts
+jacoco.exec
+*.hprof
+surefire-reports/
+failsafe-reports/
+dependency-check-report.*
+sbom/
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.jks
+*.p12
+deploy/kubernetes/secret.yaml
+deploy/kubernetes/sealed-secret.yaml
+
+# IDE
+.idea/
+*.iml
+!/.mvn/wrapper/maven-wrapper.jar
+.vscode/settings.json
+.settings/
+.classpath
+.project
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+log/
+
+# Local runtime data
+data/
+kafka-data/
+zookeeper-data/
+*.pid
+
+# Container / tooling caches
+.cache/
+.npm/
+node_modules/
+playwright-report/
+test-results/

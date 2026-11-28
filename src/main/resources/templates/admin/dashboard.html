@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard - Apache Camel Kafka Middleware</title>
+    <!-- Chart.js is bundled locally to avoid a CDN dependency. -->
+    <script src="/js/chart.umd.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --surface-color: #111827;
+            --card-bg: #1f2937;
+            --card-border: #374151;
+            --primary: #3b82f6;
+            --primary-hover: #2563eb;
+            --success: #10b981;
+            --success-bg: rgba(16, 185, 129, 0.15);
+            --danger: #ef4444;
+            --danger-bg: rgba(239, 68, 68, 0.15);
+            --warning: #f59e0b;
+            --text-main: #f9fafb;
+            --text-secondary: #9ca3af;
+            --code-bg: #030712;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background-color: var(--surface-color);
+            border-bottom: 1px solid var(--card-border);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .brand .icon {
+            font-size: 1.75rem;
+        }
+
+        .brand h1 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .brand span {
+            font-size: 0.8rem;
+            background: rgba(59, 130, 246, 0.2);
+            color: #60a5fa;
+            padding: 0.2rem 0.5rem;
+            border-radius: 9999px;
+            font-weight: 600;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 1.25rem;
+        }
+
+        .user-tag {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        .badge-admin {
+            background: rgba(16, 185, 129, 0.2);
+            color: #34d399;
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.75rem;
+        }
+
+        .btn {
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 0.875rem;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: all 0.2s ease;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .btn-outline {
+            background: transparent;
+            border-color: var(--card-border);
+            color: var(--text-main);
+        }
+
+        .btn-outline:hover {
+            background: var(--card-bg);
+            border-color: var(--text-secondary);
+        }
+
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: var(--primary-hover);
+        }
+
+        .btn-danger {
+            background: rgba(239, 68, 68, 0.2);
+            border-color: var(--danger);
+            color: #f87171;
+        }
+
+        .btn-danger:hover {
+            background: var(--danger);
+            color: white;
+        }
+
+        main {
+            padding: 2rem;
+            max-width: 1600px;
+            margin: 0 auto;
+            width: 100%;
+            flex: 1;
+        }
+
+        .controls-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        .pulse-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background-color: var(--success);
+            box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.95); opacity: 0.7; }
+            50% { transform: scale(1.15); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.7; }
+        }
+
+        /* KPI Cards Grid */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 1.25rem;
+            margin-bottom: 2rem;
+        }
+
+        .card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 1.25rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+        }
+
+        .kpi-title {
+            font-size: 0.8125rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-secondary);
+            margin-bottom: 0.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .kpi-value {
+            font-size: 2rem;
+            font-weight: 700;
+            color: var(--text-main);
+            margin-bottom: 0.25rem;
+        }
+
+        .kpi-subtext {
+            font-size: 0.8125rem;
+            color: var(--text-secondary);
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .text-success { color: #34d399; }
+        .text-danger { color: #f87171; }
+        .text-info { color: #60a5fa; }
+        .text-warning { color: #fbbf24; }
+
+        /* Charts Grid */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        @media (max-width: 1024px) {
+            .charts-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .chart-card {
+            min-height: 320px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .chart-header {
+            font-size: 1rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .chart-container {
+            position: relative;
+            flex: 1;
+            width: 100%;
+            height: 250px;
+        }
+
+        /* Two column layout: Live Publisher & Message Log */
+        .workspace-grid {
+            display: grid;
+            grid-template-columns: 420px 1fr;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        @media (max-width: 1200px) {
+            .workspace-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .publisher-card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 1.5rem;
+        }
+
+        .form-group {
+            margin-bottom: 1rem;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 0.8125rem;
+            font-weight: 600;
+            margin-bottom: 0.35rem;
+            color: var(--text-secondary);
+        }
+
+        .form-group input, .form-group select, .form-group textarea {
+            width: 100%;
+            padding: 0.65rem 0.85rem;
+            background-color: #111827;
+            border: 1px solid var(--card-border);
+            border-radius: 6px;
+            color: var(--text-main);
+            font-size: 0.875rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+            border-color: var(--primary);
+        }
+
+        .form-group textarea {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.8125rem;
+            resize: vertical;
+            height: 120px;
+        }
+
+        .quick-templates {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .template-pill {
+            background: #1e293b;
+            border: 1px solid var(--card-border);
+            color: #93c5fd;
+            font-size: 0.75rem;
+            padding: 0.2rem 0.5rem;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .template-pill:hover {
+            background: rgba(59, 130, 246, 0.2);
+            border-color: #3b82f6;
+        }
+
+        /* Activity Table */
+        .table-card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 1.25rem;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .table-responsive {
+            overflow-x: auto;
+            max-height: 520px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 0.875rem;
+        }
+
+        th {
+            background-color: #111827;
+            color: var(--text-secondary);
+            font-weight: 600;
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid var(--card-border);
+            position: sticky;
+            top: 0;
+            z-index: 1;
+        }
+
+        td {
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid rgba(55, 65, 81, 0.5);
+            color: var(--text-main);
+        }
+
+        tr:hover {
+            background-color: rgba(55, 65, 81, 0.3);
+        }
+
+        .badge-status {
+            padding: 0.2rem 0.6rem;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+
+        .badge-success {
+            background-color: var(--success-bg);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+
+        .badge-failed {
+            background-color: var(--danger-bg);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .mono-text {
+            font-family: ui-monospace, monospace;
+            font-size: 0.8125rem;
+            color: #93c5fd;
+        }
+
+        .publish-alert {
+            display: none;
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            font-size: 0.8125rem;
+            margin-top: 1rem;
+        }
+
+        /* Runtime observability */
+        .section-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin: 0 0 1rem;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+
+        .section-heading small {
+            color: var(--text-secondary);
+            font-size: 0.8125rem;
+            font-weight: 400;
+        }
+
+        .obs-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 1.25rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .obs-card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 1rem 1.25rem;
+        }
+
+        .obs-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-secondary);
+            margin-bottom: 0.35rem;
+        }
+
+        .obs-value {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .obs-detail {
+            margin-top: 0.3rem;
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .obs-components {
+            background-color: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+        }
+
+        .obs-components table {
+            font-size: 0.8125rem;
+        }
+
+        .status-pill {
+            display: inline-block;
+            padding: 0.15rem 0.55rem;
+            border-radius: 9999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            border: 1px solid transparent;
+        }
+
+        .status-up {
+            color: #34d399;
+            background: rgba(16, 185, 129, 0.15);
+            border-color: rgba(16, 185, 129, 0.3);
+        }
+
+        .status-degraded {
+            color: #fbbf24;
+            background: rgba(245, 158, 11, 0.15);
+            border-color: rgba(245, 158, 11, 0.3);
+        }
+
+        .status-down {
+            color: #f87171;
+            background: rgba(239, 68, 68, 0.15);
+            border-color: rgba(239, 68, 68, 0.3);
+        }
+
+        .obs-links {
+            display: flex;
+            gap: 0.6rem;
+            flex-wrap: wrap;
+            margin-top: 1rem;
+            font-size: 0.8125rem;
+        }
+
+        .obs-links a {
+            color: #93c5fd;
+            text-decoration: none;
+            border: 1px solid var(--card-border);
+            border-radius: 6px;
+            padding: 0.3rem 0.6rem;
+        }
+
+        .obs-links a:hover {
+            border-color: var(--primary);
+            background: rgba(59, 130, 246, 0.12);
+        }
+
+        footer {
+            text-align: center;
+            padding: 1.5rem;
+            border-top: 1px solid var(--card-border);
+            color: var(--text-secondary);
+            font-size: 0.8125rem;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="brand">
+            <div class="icon">🐪 ➔ ⚡</div>
+            <div>
+                <h1>Apache Camel Kafka Middleware</h1>
+            </div>
+            <span>Admin Observability Console</span>
+        </div>
+        <div class="header-actions">
+            <div class="user-tag">
+                <span>Signed in as:</span>
+                <strong th:text="${username}">admin</strong>
+                <span class="badge-admin">ROLE_ADMIN</span>
+            </div>
+            <form th:action="@{/logout}" method="post" style="display: inline;">
+                <button type="submit" class="btn btn-outline" style="padding: 0.4rem 0.8rem;">Logout</button>
+            </form>
+        </div>
+    </header>
+
+    <main>
+        <div class="controls-bar">
+            <div class="status-indicator">
+                <span class="pulse-dot"></span>
+                <span>Camel Context: <strong style="color: #34d399;">RUNNING</strong></span>
+                <span style="margin: 0 0.5rem;">•</span>
+                <span>Target Kafka Brokers: <code th:text="${kafkaBrokers}">localhost:9092</code></span>
+                <span style="margin: 0 0.5rem;">•</span>
+                <span>Default Topic: <code th:text="${defaultTopic}">events.general</code></span>
+            </div>
+            <div style="display: flex; gap: 0.75rem; align-items: center;">
+                <label style="font-size: 0.875rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.4rem; cursor: pointer;">
+                    <input type="checkbox" id="autoRefreshCheckbox" checked> Auto-refresh (<span th:text="${refreshIntervalMs / 1000.0}">3</span>s)
+                </label>
+                <button class="btn btn-outline" type="button" id="refreshBtn">🔄 Refresh Now</button>
+                <button class="btn btn-danger" type="button" id="resetBtn" th:if="${allowMetricsReset}">🗑️ Reset Counters</button>
+            </div>
+        </div>
+
+        <!-- KPI Cards Grid -->
+        <div class="kpi-grid">
+            <div class="card">
+                <div class="kpi-title">
+                    <span>Total Processed</span>
+                    <span>📊</span>
+                </div>
+                <div class="kpi-value" id="kpiTotalProcessed" th:text="${metrics != null ? metrics.totalProcessed : 0}">0</div>
+                <div class="kpi-subtext">
+                    <span>Throughput:</span>
+                    <strong id="kpiThroughput" class="text-info" th:text="${metrics != null ? metrics.throughputPerSecond + ' msg/s' : '0.0 msg/s'}">0.0 msg/s</strong>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="kpi-title">
+                    <span>Succeeded Deliveries</span>
+                    <span>✅</span>
+                </div>
+                <div class="kpi-value text-success" id="kpiTotalSucceeded" th:text="${metrics != null ? metrics.totalSucceeded : 0}">0</div>
+                <div class="kpi-subtext">
+                    <span>Success Rate:</span>
+                    <strong id="kpiSuccessRate" class="text-success" th:text="${metrics != null ? metrics.successRatePercent + '%' : '100%'}">100%</strong>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="kpi-title">
+                    <span>Failed Deliveries</span>
+                    <span>⚠️</span>
+                </div>
+                <div class="kpi-value text-danger" id="kpiTotalFailed" th:text="${metrics != null ? metrics.totalFailed : 0}">0</div>
+                <div class="kpi-subtext">
+                    <span>Error Rate:</span>
+                    <strong id="kpiFailureRate" class="text-danger" th:text="${metrics != null ? metrics.failureRatePercent + '%' : '0.0%'}">0.0%</strong>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="kpi-title">
+                    <span>Average Latency</span>
+                    <span>⚡</span>
+                </div>
+                <div class="kpi-value text-info" id="kpiAvgLatency" th:text="${metrics != null ? metrics.averageLatencyMs + ' ms' : '0.0 ms'}">0.0 ms</div>
+                <div class="kpi-subtext">
+                    <span>Min: <span id="kpiMinLatency" th:text="${metrics != null ? metrics.minLatencyMs : 0}">0</span>ms</span>
+                    <span>•</span>
+                    <span>P95: <span id="kpiP95Latency" th:text="${metrics != null ? metrics.p95LatencyMs : 0}">0</span>ms</span>
+                    <span>•</span>
+                    <span>Max: <span id="kpiMaxLatency" th:text="${metrics != null ? metrics.maxLatencyMs : 0}">0</span>ms</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Runtime & Observability -->
+        <div class="section-heading">
+            <span>Runtime &amp; Observability</span>
+            <small id="obsTimestamp">Live JVM, HTTP and component telemetry</small>
+        </div>
+
+        <div class="obs-grid">
+            <div class="obs-card">
+                <div class="obs-label">JVM Uptime</div>
+                <div class="obs-value" id="obsUptime">-</div>
+                <div class="obs-detail">Host: <span id="obsHost">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Heap Memory</div>
+                <div class="obs-value" id="obsHeap">-</div>
+                <div class="obs-detail">Max: <span id="obsHeapMax">-</span> • Non-heap: <span id="obsNonHeap">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Threads / Processors</div>
+                <div class="obs-value" id="obsThreads">-</div>
+                <div class="obs-detail">Load average: <span id="obsLoad">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">HTTP Requests</div>
+                <div class="obs-value text-info" id="obsHttpRequests">-</div>
+                <div class="obs-detail">Avg: <span id="obsHttpLatency">-</span> • 5xx: <span id="obsHttpErrors">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Message Pipeline</div>
+                <div class="obs-value text-success" id="obsMessages">-</div>
+                <div class="obs-detail">Success: <span id="obsMessageRate">-</span> • Failed: <span id="obsMessagesFailed">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Camel Context</div>
+                <div class="obs-value" id="obsCamelState">-</div>
+                <div class="obs-detail">Routes: <span id="obsCamelRoutes">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Kafka Brokers</div>
+                <div class="obs-value" style="font-size: 1rem;" id="obsKafkaBrokers">-</div>
+                <div class="obs-detail">Default topic: <span id="obsDefaultTopic">-</span></div>
+            </div>
+            <div class="obs-card">
+                <div class="obs-label">Garbage Collection</div>
+                <div class="obs-value" id="obsGc">-</div>
+                <div class="obs-detail">Java: <span id="obsJava">-</span></div>
+            </div>
+        </div>
+
+        <div class="obs-components">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem;">
+                <h2 style="font-size: 1rem; font-weight: 600;">Component Health</h2>
+                <span style="font-size: 0.75rem; color: var(--text-secondary);">Snapshot: <span id="obsEnvironment">-</span></span>
+            </div>
+            <div class="table-responsive" style="max-height: 240px; margin-top: 0.75rem;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Component</th>
+                            <th>Status</th>
+                            <th>Detail</th>
+                        </tr>
+                    </thead>
+                    <tbody id="obsComponentsBody">
+                        <tr>
+                            <td colspan="3" style="text-align: center; color: var(--text-secondary);">Loading observability snapshot...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="obs-links">
+                <a href="/actuator/health" target="_blank" rel="noopener">Actuator Health</a>
+                <a href="/actuator/metrics" target="_blank" rel="noopener">Actuator Metrics</a>
+                <a href="/actuator/prometheus" target="_blank" rel="noopener">Prometheus Scrape</a>
+                <a href="/api/v1/admin/observability" target="_blank" rel="noopener">Observability JSON</a>
+            </div>
+        </div>
+
+        <!-- Charts Grid -->
+        <div class="charts-grid">
+            <div class="card chart-card">
+                <div class="chart-header">
+                    <span>Events by Type Distribution</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="eventsByTypeChart"></canvas>
+                </div>
+            </div>
+
+            <div class="card chart-card">
+                <div class="chart-header">
+                    <span>Traffic by Kafka Topic</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="eventsByTopicChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Publisher and Message Table -->
+        <div class="workspace-grid">
+            <!-- Event Publisher Test Form -->
+            <div class="publisher-card">
+                <h2 style="font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem;">Publish Event to Kafka</h2>
+                <p style="font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                    Test Camel middleware routing, transformation, and event emission.
+                </p>
+
+                <div class="quick-templates">
+                    <span class="template-pill" role="button" tabindex="0" data-template="ORDER_CREATED">Order Created</span>
+                    <span class="template-pill" role="button" tabindex="0" data-template="PAYMENT_PROCESSED">Payment Done</span>
+                    <span class="template-pill" role="button" tabindex="0" data-template="USER_SIGNUP">User Signup</span>
+                    <span class="template-pill" role="button" tabindex="0" data-template="INVENTORY_ALERT">Inventory</span>
+                </div>
+
+                <form id="publishForm">
+                    <div class="form-group">
+                        <label for="pubEventType">Event Type *</label>
+                        <input type="text" id="pubEventType" required value="ORDER_CREATED" placeholder="e.g. ORDER_CREATED">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="pubTopic">Destination Kafka Topic</label>
+                        <input type="text" id="pubTopic" placeholder="events.general (blank for default)">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="pubKey">Partition Key</label>
+                        <input type="text" id="pubKey" placeholder="e.g. order-98745">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="pubPayload">Event JSON Payload *</label>
+                        <textarea id="pubPayload" required>{
+  "orderId": "ORD-78901",
+  "customerId": "CUST-102",
+  "amount": 249.99,
+  "currency": "USD",
+  "status": "APPROVED"
+}</textarea>
+                    </div>
+
+                    <button type="submit" id="btnPublish" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 0.75rem;">
+                        🚀 Publish via Camel to Kafka
+                    </button>
+                </form>
+
+                <div id="publishAlert" class="publish-alert"></div>
+            </div>
+
+            <!-- Message History Log -->
+            <div class="table-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                    <div>
+                        <h2 style="font-size: 1.1rem; font-weight: 600;">Processed Messages Activity Log</h2>
+                        <span style="font-size: 0.8125rem; color: var(--text-secondary);">Real-time stream of messages processed through Camel</span>
+                    </div>
+                    <span id="logCountBadge" style="font-size: 0.75rem; background: #374151; padding: 0.2rem 0.6rem; border-radius: 9999px;">0 events</span>
+                </div>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Timestamp</th>
+                                <th>Status</th>
+                                <th>Event Type</th>
+                                <th>Topic</th>
+                                <th>Key</th>
+                                <th>Latency</th>
+                                <th>Correlation ID</th>
+                            </tr>
+                        </thead>
+                        <tbody id="messageTableBody">
+                            <tr th:if="${metrics != null and metrics.recentMessages != null}" th:each="msg : ${metrics.recentMessages}">
+                                <td th:text="${msg.timestamp}">2026-11-27T19:00:00Z</td>
+                                <td>
+                                    <span th:class="'badge-status ' + (${msg.status} == 'SUCCESS' ? 'badge-success' : 'badge-failed')"
+                                          th:text="${msg.status}">SUCCESS</span>
+                                </td>
+                                <td th:text="${msg.eventType}">ORDER_CREATED</td>
+                                <td th:text="${msg.topic}">events.general</td>
+                                <td th:text="${msg.partitionKey != null ? msg.partitionKey : '-'}">-</td>
+                                <td th:text="${msg.durationMs} + ' ms'">4 ms</td>
+                                <td class="mono-text" th:text="${#strings.abbreviate(msg.correlationId, 18)}">abc-123</td>
+                            </tr>
+                            <tr th:if="${metrics == null or metrics.recentMessages == null or #lists.isEmpty(metrics.recentMessages)}" id="noEventsRow">
+                                <td colspan="7" style="text-align: center; color: var(--text-secondary); padding: 2rem;">
+                                    No events processed yet. Use the test publisher form to send events!
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        Apache Camel Kafka Middleware • Spring Boot 3.3.5 • Apache Camel 4.8.0 • Secured Admin Management Console
+    </footer>
+
+    <script th:inline="javascript" th:attr="nonce=${cspNonce}">
+        const refreshIntervalMs = /*[[${refreshIntervalMs}]]*/ 3000;
+        let typeChart = null;
+        let topicChart = null;
+
+        function initCharts() {
+            const ctxType = document.getElementById('eventsByTypeChart').getContext('2d');
+            typeChart = new Chart(ctxType, {
+                type: 'doughnut',
+                data: {
+                    labels: ['No Data'],
+                    datasets: [{
+                        data: [1],
+                        backgroundColor: ['#374151'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { color: '#9ca3af', boxWidth: 12 } }
+                    }
+                }
+            });
+
+            const ctxTopic = document.getElementById('eventsByTopicChart').getContext('2d');
+            topicChart = new Chart(ctxTopic, {
+                type: 'bar',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Message Count',
+                        data: [],
+                        backgroundColor: '#3b82f6',
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: { ticks: { color: '#9ca3af' }, grid: { display: false } },
+                        y: { ticks: { color: '#9ca3af', precision: 0 }, grid: { color: '#374151' } }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+        }
+
+        async function fetchMetrics() {
+            try {
+                const response = await fetch('/api/v1/admin/metrics');
+                if (!response.ok) {
+                    if (response.status === 401 || response.status === 403) {
+                        window.location.href = '/login';
+                    }
+                    return;
+                }
+                const data = await response.json();
+                updateDashboard(data);
+            } catch (err) {
+                console.error("Failed to fetch admin metrics", err);
+            }
+        }
+
+        async function fetchObservability() {
+            try {
+                const response = await fetch('/api/v1/admin/observability');
+                if (!response.ok) {
+                    if (response.status === 401 || response.status === 403) {
+                        window.location.href = '/login';
+                    }
+                    return;
+                }
+                const data = await response.json();
+                updateObservability(data);
+            } catch (err) {
+                console.error("Failed to fetch observability snapshot", err);
+            }
+        }
+
+        function updateObservability(data) {
+            document.getElementById('obsUptime').innerText = formatUptime(data.uptimeSeconds);
+            document.getElementById('obsHost').innerText = escapeHtml(data.host || '-');
+            document.getElementById('obsHeap').innerText = formatBytes(data.heapUsedBytes);
+            document.getElementById('obsHeapMax').innerText = formatBytes(data.heapMaxBytes);
+            document.getElementById('obsNonHeap').innerText = formatBytes(data.nonHeapUsedBytes);
+            document.getElementById('obsThreads').innerText = data.liveThreads + ' / ' + data.availableProcessors;
+            document.getElementById('obsLoad').innerText = Number(data.systemLoadAverage) >= 0
+                ? Number(data.systemLoadAverage).toFixed(2)
+                : 'n/a';
+            document.getElementById('obsHttpRequests').innerText = formatNumber(data.httpRequestsTotal);
+            document.getElementById('obsHttpLatency').innerText = Number(data.httpAverageLatencyMs || 0).toFixed(1) + ' ms';
+            document.getElementById('obsHttpErrors').innerText = formatNumber(data.httpErrorsTotal);
+            document.getElementById('obsMessages').innerText = formatNumber(data.messagesProcessed);
+            document.getElementById('obsMessageRate').innerText = Number(data.messageSuccessRatePercent || 0).toFixed(2) + '%';
+            document.getElementById('obsMessagesFailed').innerText = formatNumber(data.messagesFailed);
+            document.getElementById('obsCamelState').innerText = data.camelStatus || 'UNKNOWN';
+            document.getElementById('obsCamelState').style.color =
+                (data.camelStatus || '').toLowerCase() === 'started' ? '#34d399' : '#fbbf24';
+            document.getElementById('obsCamelRoutes').innerText = data.camelRoutes;
+            document.getElementById('obsKafkaBrokers').innerText = escapeHtml(data.kafkaBrokers || '-');
+            document.getElementById('obsDefaultTopic').innerText = escapeHtml(data.defaultTopic || '-');
+            document.getElementById('obsGc').innerText = formatNumber(data.garbageCollections) + ' / ' + data.garbageCollectionTimeMs + ' ms';
+            document.getElementById('obsJava').innerText = escapeHtml(data.javaVersion || '-');
+            document.getElementById('obsEnvironment').innerText =
+                escapeHtml(data.environment || '-') + ' • ' + formatTime(data.timestamp);
+            document.getElementById('obsTimestamp').innerText = 'Live JVM, HTTP and component telemetry • v' + escapeHtml(data.version || '-');
+
+            const tbody = document.getElementById('obsComponentsBody');
+            const components = data.components || [];
+            if (components.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--text-secondary);">No component data</td></tr>';
+            } else {
+                tbody.innerHTML = components.map(component => `
+                    <tr>
+                        <td><strong>${escapeHtml(component.name)}</strong></td>
+                        <td><span class="status-pill ${statusClass(component.status)}">${escapeHtml(component.status)}</span></td>
+                        <td class="mono-text">${escapeHtml(component.detail)}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        function formatBytes(bytes) {
+            const value = Number(bytes || 0);
+            if (value <= 0) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB'];
+            const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+            return (value / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
+        }
+
+        function formatUptime(seconds) {
+            const total = Math.max(0, Number(seconds || 0));
+            const days = Math.floor(total / 86400);
+            const hours = Math.floor((total % 86400) / 3600);
+            const minutes = Math.floor((total % 3600) / 60);
+            const secs = Math.floor(total % 60);
+            if (days > 0) return days + 'd ' + hours + 'h';
+            if (hours > 0) return hours + 'h ' + minutes + 'm';
+            return minutes + 'm ' + secs + 's';
+        }
+
+        function formatNumber(value) {
+            return Number(value || 0).toLocaleString();
+        }
+
+        function statusClass(status) {
+            const normalized = (status || '').toLowerCase();
+            if (normalized === 'up') return 'status-up';
+            if (normalized === 'down') return 'status-down';
+            return 'status-degraded';
+        }
+
+        function updateDashboard(data) {
+            document.getElementById('kpiTotalProcessed').innerText = data.totalProcessed;
+            document.getElementById('kpiThroughput').innerText = data.throughputPerSecond + ' msg/s';
+            document.getElementById('kpiTotalSucceeded').innerText = data.totalSucceeded;
+            document.getElementById('kpiSuccessRate').innerText = data.successRatePercent + '%';
+            document.getElementById('kpiTotalFailed').innerText = data.totalFailed;
+            document.getElementById('kpiFailureRate').innerText = data.failureRatePercent + '%';
+            document.getElementById('kpiAvgLatency').innerText = data.averageLatencyMs + ' ms';
+            document.getElementById('kpiMinLatency').innerText = data.minLatencyMs;
+            document.getElementById('kpiP95Latency').innerText = data.p95LatencyMs;
+            document.getElementById('kpiMaxLatency').innerText = data.maxLatencyMs;
+
+            // Update Doughnut Chart (Types)
+            const typeLabels = Object.keys(data.eventsByType || {});
+            const typeValues = Object.values(data.eventsByType || {});
+            if (typeLabels.length > 0) {
+                typeChart.data.labels = typeLabels;
+                typeChart.data.datasets[0].data = typeValues;
+                typeChart.data.datasets[0].backgroundColor = [
+                    '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#eab308'
+                ];
+            } else {
+                typeChart.data.labels = ['No events yet'];
+                typeChart.data.datasets[0].data = [1];
+                typeChart.data.datasets[0].backgroundColor = ['#374151'];
+            }
+            typeChart.update();
+
+            // Update Bar Chart (Topics)
+            const topicLabels = Object.keys(data.eventsByTopic || {});
+            const topicValues = Object.values(data.eventsByTopic || {});
+            topicChart.data.labels = topicLabels;
+            topicChart.data.datasets[0].data = topicValues;
+            topicChart.update();
+
+            // Update Recent Activity Table
+            const tbody = document.getElementById('messageTableBody');
+            const messages = data.recentMessages || [];
+            document.getElementById('logCountBadge').innerText = messages.length + ' events';
+
+            if (messages.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-secondary); padding: 2rem;">No events processed yet. Use the test publisher form to send events!</td></tr>`;
+            } else {
+                tbody.innerHTML = messages.map(msg => `
+                    <tr>
+                        <td>${formatTime(msg.timestamp)}</td>
+                        <td>
+                            <span class="badge-status ${msg.status === 'SUCCESS' ? 'badge-success' : 'badge-failed'}">
+                                ${msg.status}
+                            </span>
+                        </td>
+                        <td><strong>${escapeHtml(msg.eventType || '-')}</strong></td>
+                        <td><code>${escapeHtml(msg.topic || '-')}</code></td>
+                        <td>${escapeHtml(msg.partitionKey || '-')}</td>
+                        <td>${msg.durationMs} ms</td>
+                        <td class="mono-text" title="${escapeHtml(msg.correlationId)}">${escapeHtml(msg.correlationId ? msg.correlationId.substring(0, 8) + '...' : '-')}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        async function handlePublish(event) {
+            event.preventDefault();
+            const btn = document.getElementById('btnPublish');
+            const alertBox = document.getElementById('publishAlert');
+            const eventType = document.getElementById('pubEventType').value.trim();
+            const topic = document.getElementById('pubTopic').value.trim();
+            const key = document.getElementById('pubKey').value.trim();
+            const payloadRaw = document.getElementById('pubPayload').value.trim();
+
+            let payloadObj;
+            try {
+                payloadObj = JSON.parse(payloadRaw);
+            } catch (e) {
+                alertBox.className = 'publish-alert alert-error';
+                alertBox.style.backgroundColor = 'rgba(239, 68, 68, 0.2)';
+                alertBox.style.color = '#fca5a5';
+                alertBox.style.border = '1px solid #ef4444';
+                alertBox.style.display = 'block';
+                alertBox.innerText = 'Invalid JSON in Payload: ' + e.message;
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = 'Publishing...';
+
+            const requestBody = {
+                eventType: eventType,
+                topic: topic ? topic : null,
+                key: key ? key : null,
+                payload: payloadObj,
+                source: "admin-ui-console"
+            };
+
+            try {
+                const res = await fetch('/api/v1/events/publish', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(requestBody)
+                });
+
+                const data = await res.json();
+                alertBox.style.display = 'block';
+
+                if (res.ok && data.status === 'SUCCESS') {
+                    alertBox.style.backgroundColor = 'rgba(16, 185, 129, 0.2)';
+                    alertBox.style.color = '#86efac';
+                    alertBox.style.border = '1px solid #10b981';
+                    alertBox.innerHTML = `<strong>Success!</strong> Published to topic <code>${data.topic}</code> in ${data.durationMs}ms.<br><small>Correlation ID: ${data.correlationId}</small>`;
+                } else {
+                    alertBox.style.backgroundColor = 'rgba(239, 68, 68, 0.2)';
+                    alertBox.style.color = '#fca5a5';
+                    alertBox.style.border = '1px solid #ef4444';
+                    alertBox.innerHTML = `<strong>Publication Notice:</strong> ${data.message || 'Error publishing event'}`;
+                }
+
+                // Immediately update metrics
+                fetchMetrics();
+            } catch (err) {
+                alertBox.style.display = 'block';
+                alertBox.style.backgroundColor = 'rgba(239, 68, 68, 0.2)';
+                alertBox.style.color = '#fca5a5';
+                alertBox.style.border = '1px solid #ef4444';
+                alertBox.innerText = 'Network error: ' + err.message;
+            } finally {
+                btn.disabled = false;
+                btn.innerText = '🚀 Publish via Camel to Kafka';
+            }
+        }
+
+        async function resetMetrics() {
+            if (!confirm('Are you sure you want to reset all message processing metrics?')) return;
+            try {
+                await fetch('/api/v1/admin/metrics/reset', { method: 'POST' });
+                fetchMetrics();
+            } catch (err) {
+                alert('Failed to reset metrics: ' + err.message);
+            }
+        }
+
+        function applyTemplate(type) {
+            const typeInput = document.getElementById('pubEventType');
+            const keyInput = document.getElementById('pubKey');
+            const payloadArea = document.getElementById('pubPayload');
+            const topicInput = document.getElementById('pubTopic');
+
+            typeInput.value = type;
+
+            if (type === 'ORDER_CREATED') {
+                topicInput.value = 'events.orders';
+                keyInput.value = 'order-' + Math.floor(1000 + Math.random() * 9000);
+                payloadArea.value = JSON.stringify({
+                    orderId: "ORD-" + Math.floor(10000 + Math.random() * 90000),
+                    customerId: "CUST-501",
+                    amount: (Math.random() * 500).toFixed(2),
+                    currency: "USD",
+                    items: [{ sku: "SKU-PROD-A", qty: 2 }]
+                }, null, 2);
+            } else if (type === 'PAYMENT_PROCESSED') {
+                topicInput.value = 'events.payments';
+                keyInput.value = 'pay-' + Math.floor(1000 + Math.random() * 9000);
+                payloadArea.value = JSON.stringify({
+                    paymentId: "PAY-" + Math.floor(10000 + Math.random() * 90000),
+                    gateway: "STRIPE",
+                    status: "SETTLED",
+                    amount: 149.50
+                }, null, 2);
+            } else if (type === 'USER_SIGNUP') {
+                topicInput.value = 'events.users';
+                keyInput.value = 'usr-' + Math.floor(1000 + Math.random() * 9000);
+                payloadArea.value = JSON.stringify({
+                    userId: "USR-" + Math.floor(1000 + Math.random() * 9000),
+                    email: "dev" + Math.floor(Math.random() * 100) + "@example.com",
+                    tier: "ENTERPRISE",
+                    signupTimestamp: new Date().toISOString()
+                }, null, 2);
+            } else if (type === 'INVENTORY_ALERT') {
+                topicInput.value = 'events.inventory';
+                keyInput.value = 'inv-' + Math.floor(1000 + Math.random() * 9000);
+                payloadArea.value = JSON.stringify({
+                    warehouseId: "WH-WEST-01",
+                    sku: "SKU-9871",
+                    currentStock: 3,
+                    threshold: 10,
+                    alertLevel: "CRITICAL"
+                }, null, 2);
+            }
+        }
+
+        function formatTime(isoStr) {
+            if (!isoStr) return '-';
+            try {
+                const d = new Date(isoStr);
+                return d.toLocaleTimeString() + '.' + String(d.getMilliseconds()).padStart(3, '0');
+            } catch(e) {
+                return isoStr;
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+
+        // Initialize on load
+        window.addEventListener('DOMContentLoaded', () => {
+            initCharts();
+            fetchMetrics();
+            fetchObservability();
+
+            // Inline handlers are not allowed by the nonce-based CSP, so bind here.
+            const refreshBtn = document.getElementById('refreshBtn');
+            if (refreshBtn) {
+                refreshBtn.addEventListener('click', fetchMetrics);
+            }
+            const resetBtn = document.getElementById('resetBtn');
+            if (resetBtn) {
+                resetBtn.addEventListener('click', resetMetrics);
+            }
+            const publishForm = document.getElementById('publishForm');
+            if (publishForm) {
+                publishForm.addEventListener('submit', handlePublish);
+            }
+            document.querySelectorAll('.template-pill[data-template]').forEach(pill => {
+                const apply = () => applyTemplate(pill.dataset.template);
+                pill.addEventListener('click', apply);
+                pill.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        apply();
+                    }
+                });
+            });
+
+            // Set up polling interval
+            setInterval(() => {
+                if (document.getElementById('autoRefreshCheckbox').checked) {
+                    fetchMetrics();
+                    fetchObservability();
+                }
+            }, refreshIntervalMs);
+        });
+    </script>
+</body>
+</html>

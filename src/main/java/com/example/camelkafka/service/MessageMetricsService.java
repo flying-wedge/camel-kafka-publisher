@@ -1,0 +1,253 @@
+package com.example.camelkafka.service;
+
+import com.example.camelkafka.api.AppStatus;
+import com.example.camelkafka.model.DashboardMetrics;
+import com.example.camelkafka.model.MessageMetric;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Maintains in-memory message-processing metrics and mirrors the key counters
+ * into Micrometer.
+ *
+ * <p>The service keeps total counters, per-type and per-topic distributions, a
+ * bounded recent-activity history and a rolling latency window for percentile
+ * calculations. It is intentionally process-local; Prometheus metrics provide
+ * the durable, cross-instance view.</p>
+ */
+@Service
+public class MessageMetricsService {
+
+    /** Maximum number of recent activity entries retained for the dashboard. */
+    private static final int MAX_RECENT_HISTORY = 100;
+
+    /** Maximum number of latency samples retained for percentile calculations. */
+    private static final int MAX_LATENCY_SAMPLES = 500;
+
+    /** Micrometer counter for successful Kafka publications. */
+    public static final String METRIC_MESSAGES_SUCCEEDED = "camel.kafka.messages.succeeded";
+
+    /** Micrometer counter for failed Kafka publications. */
+    public static final String METRIC_MESSAGES_FAILED = "camel.kafka.messages.failed";
+
+    /** Micrometer timer for Kafka publication duration. */
+    public static final String METRIC_PUBLISH_DURATION = "camel.kafka.publish.duration";
+
+    /** Micrometer gauge for total publish attempts. */
+    public static final String METRIC_MESSAGES_TOTAL = "camel.kafka.messages.total";
+
+    private static final Logger LOG = LoggerFactory.getLogger(MessageMetricsService.class);
+
+    private final Instant startTime = Instant.now();
+    private final AtomicLong totalProcessed = new AtomicLong(0);
+    private final AtomicLong totalSucceeded = new AtomicLong(0);
+    private final AtomicLong totalFailed = new AtomicLong(0);
+
+    private final Map<String, AtomicLong> eventTypeCounts = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> topicCounts = new ConcurrentHashMap<>();
+    private final Deque<MessageMetric> recentMessages = new ConcurrentLinkedDeque<>();
+    private final List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
+
+    private final Counter successCounter;
+    private final Counter failureCounter;
+    private final Timer publishTimer;
+
+    /**
+     * Creates the metrics service and registers its Micrometer meters.
+     *
+     * @param meterRegistry registry that receives the counters, timer and gauge
+     */
+    public MessageMetricsService(MeterRegistry meterRegistry) {
+        this.successCounter = Counter.builder(METRIC_MESSAGES_SUCCEEDED)
+                .description("Total number of messages successfully routed to Kafka via Camel")
+                .register(meterRegistry);
+
+        this.failureCounter = Counter.builder(METRIC_MESSAGES_FAILED)
+                .description("Total number of messages that failed routing to Kafka")
+                .register(meterRegistry);
+
+        this.publishTimer = Timer.builder(METRIC_PUBLISH_DURATION)
+                .description("Duration taken to process and publish message to Kafka")
+                .register(meterRegistry);
+
+        meterRegistry.gauge(METRIC_MESSAGES_TOTAL, totalProcessed, AtomicLong::get);
+        LOG.info("message_metrics_initialized historyLimit={} latencyWindow={}",
+                MAX_RECENT_HISTORY, MAX_LATENCY_SAMPLES);
+    }
+
+    /**
+     * Records a successful Kafka publication.
+     *
+     * @param correlationId correlation identifier
+     * @param eventType business event type
+     * @param topic target Kafka topic
+     * @param key partition key
+     * @param durationMs processing duration in milliseconds
+     * @param payloadSize payload size in characters
+     */
+    public void recordSuccess(String correlationId, String eventType, String topic, String key,
+                              long durationMs, int payloadSize) {
+        totalProcessed.incrementAndGet();
+        totalSucceeded.incrementAndGet();
+
+        successCounter.increment();
+        publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
+
+        recordDetails(correlationId, eventType, topic, key, AppStatus.SUCCESS, durationMs, null, payloadSize);
+        LOG.debug("message_metric_recorded status=SUCCESS correlationId={} eventType={} topic={} durationMs={}",
+                correlationId, eventType, topic, durationMs);
+    }
+
+    /**
+     * Records a failed Kafka publication.
+     *
+     * @param correlationId correlation identifier
+     * @param eventType business event type
+     * @param topic target Kafka topic
+     * @param key partition key
+     * @param durationMs processing duration in milliseconds
+     * @param errorMessage failure reason
+     * @param payloadSize payload size in characters
+     */
+    public void recordFailure(String correlationId, String eventType, String topic, String key,
+                              long durationMs, String errorMessage, int payloadSize) {
+        totalProcessed.incrementAndGet();
+        totalFailed.incrementAndGet();
+
+        failureCounter.increment();
+        publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
+
+        recordDetails(correlationId, eventType, topic, key, AppStatus.FAILED, durationMs, errorMessage, payloadSize);
+        LOG.warn("message_metric_recorded status=FAILED correlationId={} eventType={} topic={} durationMs={} reason={}",
+                correlationId, eventType, topic, durationMs, errorMessage);
+    }
+
+    private void recordDetails(String correlationId, String eventType, String topic, String key,
+                               String status, long durationMs, String errorMessage, int payloadSize) {
+        if (eventType != null && !eventType.isBlank()) {
+            eventTypeCounts.computeIfAbsent(eventType, ignored -> new AtomicLong(0)).incrementAndGet();
+        }
+
+        if (topic != null && !topic.isBlank()) {
+            topicCounts.computeIfAbsent(topic, ignored -> new AtomicLong(0)).incrementAndGet();
+        }
+
+        MessageMetric metric = new MessageMetric(
+                correlationId, eventType, topic, key, status, durationMs, errorMessage, payloadSize
+        );
+
+        recentMessages.addFirst(metric);
+        while (recentMessages.size() > MAX_RECENT_HISTORY) {
+            recentMessages.pollLast();
+        }
+
+        latencies.add(durationMs);
+        if (latencies.size() > MAX_LATENCY_SAMPLES) {
+            // Keep a recent rolling window for latency statistics.
+            synchronized (latencies) {
+                if (latencies.size() > MAX_LATENCY_SAMPLES) {
+                    latencies.subList(0, latencies.size() - MAX_LATENCY_SAMPLES).clear();
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds an aggregated metrics snapshot.
+     *
+     * @return current counters, rates, latency percentiles and recent activity
+     */
+    public DashboardMetrics getDashboardMetrics() {
+        DashboardMetrics metrics = new DashboardMetrics();
+        long processed = totalProcessed.get();
+        long succeeded = totalSucceeded.get();
+        long failed = totalFailed.get();
+
+        metrics.setTotalProcessed(processed);
+        metrics.setTotalSucceeded(succeeded);
+        metrics.setTotalFailed(failed);
+
+        double successRate = processed > 0 ? (succeeded * 100.0) / processed : 100.0;
+        double failureRate = processed > 0 ? (failed * 100.0) / processed : 0.0;
+        metrics.setSuccessRatePercent(Math.round(successRate * 100.0) / 100.0);
+        metrics.setFailureRatePercent(Math.round(failureRate * 100.0) / 100.0);
+
+        long uptimeSeconds = Math.max(1, Instant.now().getEpochSecond() - startTime.getEpochSecond());
+        metrics.setUptimeSeconds(uptimeSeconds);
+        metrics.setThroughputPerSecond(Math.round(((double) processed / uptimeSeconds) * 100.0) / 100.0);
+
+        List<Long> latencySnapshot;
+        synchronized (latencies) {
+            latencySnapshot = new ArrayList<>(latencies);
+        }
+
+        if (!latencySnapshot.isEmpty()) {
+            Collections.sort(latencySnapshot);
+            long sum = latencySnapshot.stream().mapToLong(Long::longValue).sum();
+            metrics.setAverageLatencyMs(Math.round(((double) sum / latencySnapshot.size()) * 10.0) / 10.0);
+            metrics.setMinLatencyMs(latencySnapshot.get(0));
+            metrics.setMaxLatencyMs(latencySnapshot.get(latencySnapshot.size() - 1));
+
+            int p95Index = (int) Math.ceil(0.95 * latencySnapshot.size()) - 1;
+            p95Index = Math.max(0, Math.min(p95Index, latencySnapshot.size() - 1));
+            metrics.setP95LatencyMs(latencySnapshot.get(p95Index));
+        } else {
+            metrics.setAverageLatencyMs(0.0);
+            metrics.setMinLatencyMs(0);
+            metrics.setMaxLatencyMs(0);
+            metrics.setP95LatencyMs(0.0);
+        }
+
+        Map<String, Long> eventsTypeMap = new HashMap<>();
+        eventTypeCounts.forEach((key, value) -> eventsTypeMap.put(key, value.get()));
+        metrics.setEventsByType(eventsTypeMap);
+
+        Map<String, Long> eventsTopicMap = new HashMap<>();
+        topicCounts.forEach((key, value) -> eventsTopicMap.put(key, value.get()));
+        metrics.setEventsByTopic(eventsTopicMap);
+
+        Map<String, Long> statusMap = new HashMap<>();
+        statusMap.put(AppStatus.SUCCESS, succeeded);
+        statusMap.put(AppStatus.FAILED, failed);
+        metrics.setEventsByStatus(statusMap);
+
+        metrics.setRecentMessages(new ArrayList<>(recentMessages));
+
+        return metrics;
+    }
+
+    /**
+     * Resets all in-memory counters, distributions, history and latency samples.
+     *
+     * <p>Micrometer counters are cumulative and are intentionally not reset;
+     * Prometheus rate calculations rely on monotonic counters.</p>
+     */
+    public void resetMetrics() {
+        totalProcessed.set(0);
+        totalSucceeded.set(0);
+        totalFailed.set(0);
+        eventTypeCounts.clear();
+        topicCounts.clear();
+        recentMessages.clear();
+        synchronized (latencies) {
+            latencies.clear();
+        }
+        LOG.info("message_metrics_reset");
+    }
+}

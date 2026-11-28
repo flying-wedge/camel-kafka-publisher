@@ -1,0 +1,17 @@
+target
+.idea
+.vscode
+.git
+.github
+postman
+README.md
+deploy
+scripts
+Makefile
+mvnw
+mvnw.cmd
+.mvn
+*.log
+.env
+.env.*
+.DS_Store
