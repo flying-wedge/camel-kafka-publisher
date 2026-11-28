@@ -17,9 +17,11 @@
 
 package com.example.camelkafka.service;
 
+import com.example.camelkafka.api.EventHeaders;
 import com.example.camelkafka.api.MdcKeys;
 import com.example.camelkafka.config.DeadLetterProperties;
 import com.example.camelkafka.route.KafkaProducerRoute;
+import com.example.camelkafka.security.SensitiveDataSanitizer;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.camel.Exchange;
@@ -57,7 +59,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -68,11 +69,16 @@ import java.util.stream.Stream;
  * exchange is appended to an hourly append-only file instead of being dropped.
  * Files can be inspected and replayed through the admin API.</p>
  *
- * <p>All reads and writes share one lock, inspection/replay stream lines rather
- * than loading whole files, and malformed lines are skipped. Payloads are
- * stored as base64 for safe transport encoding (base64 is <em>not</em>
- * encryption); admin inspection applies a configurable redaction/truncation
- * policy while replay continues to use the original stored payload.</p>
+ * <p>All reads and writes share one lock and inspection streams lines rather
+ * than loading whole files, and malformed lines are skipped. Replay snapshots
+ * its candidates under the lock, performs Kafka I/O <em>without</em> holding
+ * the lock, and then briefly re-acquires it to remove exactly the lines that
+ * were actually published (a compare-and-swap style rewrite). Concurrent
+ * appends therefore never block for the duration of a replay and are never
+ * discarded by it. Payloads are stored as base64 for safe transport encoding
+ * (base64 is <em>not</em> encryption); admin inspection applies a configurable
+ * redaction/truncation policy while replay continues to use the original
+ * stored payload.</p>
  */
 @Service
 public class DeadLetterService {
@@ -94,10 +100,6 @@ public class DeadLetterService {
     private static final int DEFAULT_RETENTION_DAYS = 7;
     private static final String DEFAULT_PAYLOAD_EXPOSURE = "truncate";
     private static final String REDACTED_BODY = "[REDACTED]";
-    /** Bearer tokens and credential-like key/value pairs in failure reasons. */
-    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]+");
-    private static final Pattern CREDENTIAL_PAIR =
-            Pattern.compile("(?i)\\b(password|passwd|secret|token|api[-_]?key)\\s*[:=]\\s*[^\\s,;]+");
 
     private final DeadLetterProperties properties;
     private final ProducerTemplate producerTemplate;
@@ -256,76 +258,118 @@ public class DeadLetterService {
     /**
      * Replays retained fallback entries through the normal publishing route.
      *
-     * <p>Reading, publishing and rewriting a file happen under the same lock as
-     * writes, so a concurrent append cannot be lost. Replay streams the file
-     * into a temporary file and only replaces the original after a complete
-     * pass.</p>
+     * <p>Candidates are copied under the file lock; the (potentially slow)
+     * Kafka publishes then run without the lock so concurrent fallback writes
+     * are not blocked. The lock is re-acquired only long enough to remove the
+     * exact lines that were published. Entries appended while publishing are
+     * preserved, and entries changed or removed by another writer are never
+     * deleted by this pass. A failed publish is logged and its line is kept for
+     * a later attempt; it is never re-persisted into the store being replayed.</p>
      *
      * @param limit maximum entries to replay
      * @return number of entries replayed
      */
     public int replay(int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_REPLAY));
-        int replayed = 0;
+        List<ReplayCandidate> candidates;
         synchronized (fileLock) {
-            for (Path file : fallbackFiles()) {
-                replayed += replayFile(file, capped - replayed);
-                if (replayed >= capped) {
-                    break;
-                }
+            candidates = snapshot(capped);
+        }
+
+        Map<Path, List<String>> replayedLines = new HashMap<>();
+        int replayed = 0;
+        for (ReplayCandidate candidate : candidates) {
+            try {
+                publish(candidate.entry());
+                replayed++;
+                replayedLines.computeIfAbsent(candidate.file(), ignored -> new ArrayList<>())
+                        .add(candidate.line());
+            } catch (RuntimeException ex) {
+                LOG.warn("dlq_replay_failed correlationId={} reason={}",
+                        candidate.entry().getCorrelationId(), ex.getMessage());
+            }
+        }
+        if (!replayedLines.isEmpty()) {
+            synchronized (fileLock) {
+                replayedLines.forEach(DeadLetterService::removeReplayed);
             }
         }
         LOG.info("dlq_replay_completed replayed={}", replayed);
         return replayed;
     }
 
-    private int replayFile(Path file, int remainingCapacity) {
-        if (remainingCapacity <= 0) {
-            return 0;
+    private List<ReplayCandidate> snapshot(int cap) {
+        List<ReplayCandidate> candidates = new ArrayList<>();
+        for (Path file : fallbackFiles()) {
+            try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
+                Iterator<String> iterator = lines.iterator();
+                while (iterator.hasNext() && candidates.size() < cap) {
+                    String line = iterator.next();
+                    DlqEntry entry = parse(line, file);
+                    if (entry != null) {
+                        candidates.add(new ReplayCandidate(file, line, entry));
+                    }
+                }
+            } catch (IOException | UncheckedIOException ex) {
+                LOG.warn("dlq_replay_snapshot_failed file={} reason={}", file, ex.getMessage());
+            }
+            if (candidates.size() >= cap) {
+                break;
+            }
         }
-        int replayed = 0;
+        return candidates;
+    }
+
+    private static void removeReplayed(Path file, List<String> lines) {
+        if (!Files.isRegularFile(file)) {
+            return;
+        }
         Path parent = file.getParent();
         if (parent == null) {
             LOG.warn("dlq_replay_rewrite_failed file={} reason=no-parent", file);
-            return 0;
+            return;
+        }
+        Map<String, Integer> remaining = new HashMap<>();
+        for (String line : lines) {
+            remaining.merge(line, 1, Integer::sum);
         }
         Path temporary = null;
-        boolean temporaryPromoted = false;
+        boolean promoted = false;
         try {
             temporary = Files.createTempFile(parent, "dlq-replay-", ".tmp");
-            boolean retainedAny = false;
-            try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8);
+            int removed = 0;
+            try (Stream<String> current = Files.lines(file, StandardCharsets.UTF_8);
                  BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8,
                          StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                Iterator<String> iterator = lines.iterator();
+                Iterator<String> iterator = current.iterator();
                 while (iterator.hasNext()) {
                     String line = iterator.next();
-                    DlqEntry entry = replayed < remainingCapacity ? parse(line, file) : null;
-                    if (entry != null) {
-                        try {
-                            publish(entry);
-                            replayed++;
-                            continue;
-                        } catch (RuntimeException ex) {
-                            LOG.warn("dlq_replay_failed correlationId={} reason={}",
-                                    entry.getCorrelationId(), ex.getMessage());
-                        }
+                    Integer count = remaining.get(line);
+                    if (count != null && count > 0) {
+                        remaining.put(line, count - 1);
+                        removed++;
+                        continue;
                     }
                     writer.write(line);
                     writer.newLine();
-                    retainedAny = true;
                 }
             }
-            if (retainedAny) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-                temporaryPromoted = true;
-            } else {
-                Files.deleteIfExists(file);
+            if (removed != lines.size()) {
+                LOG.warn("dlq_replay_cas_mismatch file={} expected={} removed={}",
+                        file, lines.size(), removed);
+            }
+            if (removed > 0) {
+                if (Files.size(temporary) == 0L) {
+                    Files.deleteIfExists(file);
+                } else {
+                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                    promoted = true;
+                }
             }
         } catch (IOException | UncheckedIOException ex) {
             LOG.warn("dlq_replay_rewrite_failed file={} reason={}", file, ex.getMessage());
         } finally {
-            if (!temporaryPromoted && temporary != null) {
+            if (!promoted && temporary != null) {
                 try {
                     Files.deleteIfExists(temporary);
                 } catch (IOException ex) {
@@ -333,11 +377,14 @@ public class DeadLetterService {
                 }
             }
         }
-        return replayed;
     }
 
     /**
      * Replays a single entry.
+     *
+     * <p>The replay marker tells the publishing route to record the failure but
+     * not to dead-letter it again, so a failed replay cannot append the same
+     * entry back into the file currently being replayed.</p>
      *
      * @param entry entry to replay
      */
@@ -348,6 +395,7 @@ public class DeadLetterService {
         if (entry.getEventType() != null) {
             headers.put(KafkaProducerRoute.HEADER_EVENT_TYPE, entry.getEventType());
         }
+        headers.put(EventHeaders.REPLAY_MARKER, Boolean.TRUE);
         producerTemplate.sendBodyAndHeaders(KafkaProducerRoute.DIRECT_PUBLISH_URI, entry.getBody(), headers);
     }
 
@@ -361,10 +409,10 @@ public class DeadLetterService {
         String reason = cause == null ? "unknown" : String.valueOf(cause.getMessage());
         return String.join(FIELD_SEPARATOR,
                 String.valueOf(System.currentTimeMillis()),
-                sanitize(correlationId),
-                sanitize(topic),
-                sanitize(eventType),
-                sanitize(reason),
+                SensitiveDataSanitizer.sanitize(correlationId),
+                SensitiveDataSanitizer.sanitize(topic),
+                SensitiveDataSanitizer.sanitize(eventType),
+                SensitiveDataSanitizer.sanitize(reason),
                 encodedBody);
     }
 
@@ -474,15 +522,6 @@ public class DeadLetterService {
         return correlationId == null || correlationId.isBlank() ? "unknown" : correlationId;
     }
 
-    private String sanitize(String value) {
-        if (value == null) {
-            return "";
-        }
-        String flattened = value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
-        String withoutCredentials = CREDENTIAL_PAIR.matcher(flattened).replaceAll("$1=[REDACTED]");
-        return BEARER_TOKEN.matcher(withoutCredentials).replaceAll("bearer [REDACTED]");
-    }
-
     private enum PayloadExposure {
         /** Return the full payload (only recommended with a trusted admin audience). */
         FULL,
@@ -490,6 +529,9 @@ public class DeadLetterService {
         TRUNCATE,
         /** Never return payload contents. */
         REDACT
+    }
+
+    private record ReplayCandidate(Path file, String line, DlqEntry entry) {
     }
 
     /**

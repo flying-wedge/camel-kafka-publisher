@@ -17,6 +17,7 @@
 
 package com.example.camelkafka.observability;
 
+import com.example.camelkafka.api.CorrelationIds;
 import com.example.camelkafka.api.MdcKeys;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -28,22 +29,21 @@ import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
 
 import java.io.IOException;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
  * Establishes a correlation identifier for every HTTP request, propagates it
  * through SLF4J's MDC and records request telemetry.
  *
- * <p>An incoming {@code X-Correlation-ID} header is reused only when it matches
- * {@link #ALLOWED_CORRELATION_ID}. Otherwise a UUID is generated, so a client
- * cannot inject markup or control characters into response headers or the
- * dashboard. The identifier is echoed on the response and inherited by content
+ * <p>An incoming {@code X-Correlation-ID} header is resolved by the shared
+ * {@link CorrelationIds#resolve(String)} rule: it is reused only when it
+ * matches the allowlist, otherwise a UUID is generated. A client cannot inject
+ * markup or control characters into response headers or the dashboard. The
+ * identifier is echoed on the response and inherited by content
  * written on the same request thread, which includes Camel log statements when
  * Camel MDC propagation is enabled.</p>
  */
@@ -64,10 +64,11 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     public static final String MDC_HTTP_PATH = MdcKeys.HTTP_PATH;
 
     /**
-     * Strict format accepted for caller-supplied correlation identifiers.
+     * Compatibility alias for the canonical pattern in {@link CorrelationIds}.
      * Quotes, angle brackets, whitespace and control characters are rejected.
+     * New code should reference {@link CorrelationIds#ALLOWED_CORRELATION_ID}.
      */
-    public static final Pattern ALLOWED_CORRELATION_ID = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
+    public static final Pattern ALLOWED_CORRELATION_ID = CorrelationIds.ALLOWED_CORRELATION_ID;
 
     /** Canonical metric label used when no handler pattern is available. */
     public static final String UNMATCHED_URI = "/other";
@@ -138,14 +139,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     }
 
     private String resolveCorrelationId(HttpServletRequest request) {
-        String candidate = request.getHeader(CORRELATION_ID_HEADER);
-        if (StringUtils.hasText(candidate)) {
-            String trimmed = candidate.trim();
-            if (ALLOWED_CORRELATION_ID.matcher(trimmed).matches()) {
-                return trimmed;
-            }
-        }
-        return UUID.randomUUID().toString();
+        return CorrelationIds.resolve(request.getHeader(CORRELATION_ID_HEADER));
     }
 
     /**

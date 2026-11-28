@@ -17,6 +17,7 @@
 
 package com.example.camelkafka.model;
 
+import com.example.camelkafka.security.SensitiveDataSanitizer;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.Instant;
@@ -59,8 +60,8 @@ public class MessageMetric {
     @Schema(description = "ISO-8601 processing timestamp", example = "2026-11-27T19:00:00Z")
     private String timestamp;
 
-    /** Failure reason for unsuccessful attempts. */
-    @Schema(description = "Failure reason for unsuccessful attempts")
+    /** Sanitized failure reason for unsuccessful attempts; credentials are redacted. */
+    @Schema(description = "Sanitized failure reason for unsuccessful attempts")
     private String errorMessage;
 
     /** Approximate payload size in characters. */
@@ -84,6 +85,7 @@ public class MessageMetric {
      * @param errorMessage failure reason, or {@code null}
      * @param payloadSize payload size in characters
      */
+    @SuppressWarnings("PMD.NullAssignment")
     public MessageMetric(String correlationId, String eventType, String topic, String partitionKey,
                          String status, long durationMs, String errorMessage, int payloadSize) {
         this.correlationId = correlationId;
@@ -93,7 +95,7 @@ public class MessageMetric {
         this.status = status;
         this.durationMs = durationMs;
         this.timestamp = Instant.now().toString();
-        this.errorMessage = errorMessage;
+        this.errorMessage = errorMessage == null ? null : SensitiveDataSanitizer.sanitize(errorMessage);
         this.payloadSize = payloadSize;
     }
 
@@ -189,8 +191,9 @@ public class MessageMetric {
 
     /** Error message.
      * @param errorMessage value */
+    @SuppressWarnings("PMD.NullAssignment")
     public void setErrorMessage(String errorMessage) {
-        this.errorMessage = errorMessage;
+        this.errorMessage = errorMessage == null ? null : SensitiveDataSanitizer.sanitize(errorMessage);
     }
 
     /** Payload size in characters.

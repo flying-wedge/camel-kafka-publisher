@@ -20,6 +20,7 @@ package com.example.camelkafka.service;
 import com.example.camelkafka.api.AppStatus;
 import com.example.camelkafka.model.DashboardMetrics;
 import com.example.camelkafka.model.MessageMetric;
+import com.example.camelkafka.security.SensitiveDataSanitizer;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -159,7 +160,11 @@ public class MessageMetricsService {
         failureCounter.increment();
         publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
 
-        recordDetails(correlationId, eventType, topic, key, AppStatus.FAILED, durationMs, errorMessage, payloadSize);
+        // The recent-activity list is exposed by the admin API, so even a
+        // caller that bypasses PublishMetricsRecorder cannot leak credentials
+        // through the dashboard. Full detail remains in the server-side log.
+        String exposedError = errorMessage == null ? null : SensitiveDataSanitizer.sanitize(errorMessage);
+        recordDetails(correlationId, eventType, topic, key, AppStatus.FAILED, durationMs, exposedError, payloadSize);
         LOG.warn("message_metric_recorded status=FAILED correlationId={} eventType={} topic={} durationMs={} reason={}",
                 correlationId, eventType, topic, durationMs, errorMessage);
     }

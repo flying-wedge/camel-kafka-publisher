@@ -25,9 +25,13 @@ import org.springframework.context.annotation.Configuration;
  * Single registration point for every typed configuration-properties holder.
  *
  * <p>The scan discovers all {@code @ConfigurationProperties} classes in this
- * package, including ones added later. The explicit list keeps the same beans
- * available in narrow MVC slices where package scanning is filtered, so no
- * configuration class needs its own {@code @EnableConfigurationProperties}.</p>
+ * package, including ones added later. The explicit list keeps the beans that
+ * collaborators inject directly available in narrow MVC slices where package
+ * scanning is filtered, so no configuration class needs its own
+ * {@code @EnableConfigurationProperties}. In particular,
+ * {@link KafkaClientProperties} must be registered for
+ * {@link KafkaCamelConfig}, and {@link KafkaConsumerProperties} for the
+ * optional log-only consumer route.</p>
  */
 @Configuration
 @ConfigurationPropertiesScan
@@ -39,6 +43,7 @@ import org.springframework.context.annotation.Configuration;
         DeadLetterProperties.class,
         IdempotencyProperties.class,
         KafkaClientProperties.class,
+        KafkaConsumerProperties.class,
         ObservabilityProperties.class,
         OpenApiProperties.class
 })

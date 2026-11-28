@@ -18,8 +18,10 @@
 package com.example.camelkafka.service;
 
 import com.example.camelkafka.config.IdempotencyProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,6 +43,7 @@ import java.util.Map;
 public class InMemoryIdempotencyStore implements IdempotencyStore {
 
     private final IdempotencyProperties properties;
+    private final Clock clock;
     private final Map<String, Entry> entries = new LinkedHashMap<>(256, 0.75f, true);
 
     /** Keys whose in-flight claim had to be evicted to respect the capacity cap. */
@@ -51,8 +54,20 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
      *
      * @param properties TTL and capacity
      */
+    @Autowired
     public InMemoryIdempotencyStore(IdempotencyProperties properties) {
+        this(properties, Clock.systemUTC());
+    }
+
+    /**
+     * Creates the store with an injectable clock for deterministic TTL tests.
+     *
+     * @param properties TTL and capacity
+     * @param clock time source used for entry expiry
+     */
+    public InMemoryIdempotencyStore(IdempotencyProperties properties, Clock clock) {
         this.properties = properties;
+        this.clock = clock;
     }
 
     @Override
@@ -68,7 +83,7 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
         if (evictedInFlight.containsKey(key)) {
             return Claim.IN_PROGRESS;
         }
-        entries.put(key, new Entry(false, System.currentTimeMillis()));
+        entries.put(key, new Entry(false, clock.millis()));
         evictIfNeeded();
         return Claim.ACQUIRED;
     }
@@ -79,7 +94,7 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
             return;
         }
         evictedInFlight.remove(key);
-        entries.put(key, new Entry(true, System.currentTimeMillis()));
+        entries.put(key, new Entry(true, clock.millis()));
         evictIfNeeded();
     }
 
@@ -105,7 +120,7 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
     }
 
     private void purgeExpired() {
-        long cutoff = System.currentTimeMillis() - properties.getTtlMs();
+        long cutoff = clock.millis() - properties.getTtlMs();
         Iterator<Map.Entry<String, Entry>> iterator = entries.entrySet().iterator();
         // Access order is not creation order: inspect every entry instead of
         // stopping at the first live one.
@@ -125,7 +140,7 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
             if (!candidate.getValue().completed) {
                 // Remember the live claim so a retry cannot acquire the same
                 // key while the original publisher is still delivering it.
-                evictedInFlight.put(candidate.getKey(), System.currentTimeMillis());
+                evictedInFlight.put(candidate.getKey(), clock.millis());
                 trimEvictedInFlight();
             }
             iterator.remove();

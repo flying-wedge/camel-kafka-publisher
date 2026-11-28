@@ -128,8 +128,14 @@ public class KafkaProducerRoute extends RouteBuilder {
                 .handled(false)
                 .process(metricsRecorder::recordFailure)
                 // Send a copy so the DLQ route's own error handling cannot clear
-                // the original caller-visible exception.
-                .process(exchange -> deadLetterService.sendToDlq(exchange));
+                // the original caller-visible exception. A replay failure is
+                // logged by the metrics recorder but is never re-DLQed: the
+                // original entry stays in the fallback file for a later retry.
+                .process(exchange -> {
+                    if (!Boolean.TRUE.equals(exchange.getIn().getHeader(EventHeaders.REPLAY_MARKER))) {
+                        deadLetterService.sendToDlq(exchange);
+                    }
+                });
 
         // Dead-letter route: retry the configured endpoint, then persist to the
         // durable local fallback if it is still unavailable. handled(true) keeps
