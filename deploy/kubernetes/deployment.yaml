@@ -1,3 +1,7 @@
+# Template source: substitute ${CONFIG_HASH} and ${IMAGE_REF} at deploy time
+# with envsubst (see deploy/README.md). scripts/lint-infra.sh recognizes this
+# marker and rejects unresolved literal placeholders in concrete manifests.
+# templated-with: envsubst
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,9 +30,9 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/path: /actuator/prometheus
         prometheus.io/port: "8081"
-        # Roll pods when the ConfigMap changes. Replace with the hash produced
-        # by your CI pipeline (for example `sha256sum deploy/kubernetes/configmap.yaml`).
-        checksum/config: "replace-with-config-hash"
+        # Roll pods when the ConfigMap changes: CONFIG_HASH is the hash
+        # produced by CI (for example `sha256sum deploy/kubernetes/configmap.yaml`).
+        checksum/config: "${CONFIG_HASH}"
     spec:
       serviceAccountName: camel-kafka-publisher
       automountServiceAccountToken: false
@@ -51,11 +55,23 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: camel-kafka-publisher
+      affinity:
+        # Preferred (not hard) anti-affinity: spread replicas over nodes while
+        # still allowing scheduling on a small cluster.
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: camel-kafka-publisher
       containers:
         - name: app
-          # Replace the tag with an immutable digest before deploying, for
-          # example ghcr.io/your-org/camel-kafka-publisher@sha256:<64 hex>.
-          image: ghcr.io/your-org/camel-kafka-publisher@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          # IMAGE_REF must be an immutable digest, for example
+          # ghcr.io/<owner>/<repo>@sha256:<64 hex>. The release workflow pushes
+          # such an image and exposes the digest as a step output.
+          image: "${IMAGE_REF}"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

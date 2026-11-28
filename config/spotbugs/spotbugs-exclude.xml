@@ -24,30 +24,13 @@
     </Match>
 
     <!--
-      Constructor injection of Spring-managed collaborators is intentional; the
-      container owns their lifecycle. Only EI_EXPOSE_REP2 is suppressed, and only
-      for classes carrying a Spring stereotype annotation.
+      No blanket EI_EXPOSE_REP2 suppression is kept for Spring stereotypes:
+      constructor-injected collaborators here are services and immutable
+      property holders, not caller-owned mutable value objects, so SpotBugs
+      has nothing legitimate to suppress. If a real constructor-injected
+      mutable object is introduced, add a class-specific Match below with a
+      justification instead of re-adding an annotation-wide rule.
     -->
-    <Match>
-        <Annotation name="org.springframework.stereotype.Component"/>
-        <Bug pattern="EI_EXPOSE_REP2"/>
-    </Match>
-    <Match>
-        <Annotation name="org.springframework.stereotype.Service"/>
-        <Bug pattern="EI_EXPOSE_REP2"/>
-    </Match>
-    <Match>
-        <Annotation name="org.springframework.stereotype.Controller"/>
-        <Bug pattern="EI_EXPOSE_REP2"/>
-    </Match>
-    <Match>
-        <Annotation name="org.springframework.web.bind.annotation.RestController"/>
-        <Bug pattern="EI_EXPOSE_REP2"/>
-    </Match>
-    <Match>
-        <Annotation name="org.springframework.context.annotation.Configuration"/>
-        <Bug pattern="EI_EXPOSE_REP2"/>
-    </Match>
 
     <!-- Servlet streams and cached read models are returned by design. -->
     <Match>

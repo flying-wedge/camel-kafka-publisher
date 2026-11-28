@@ -1,0 +1,21 @@
+# OSV-Scanner policy for the CycloneDX SBOM produced by `mvn package`.
+#
+# The workflow passes this file explicitly with `--config`, so it is the single
+# source of truth for OSV exceptions on every branch, scheduled run and release.
+#
+# Default gate: ANY matched vulnerability fails the job (OSV-Scanner v2 exits 1).
+# Exceptions are the deliberate exception, not the rule. Before adding one:
+#   1. link the upstream advisory and explain why the code path is unreachable
+#      or already mitigated;
+#   2. set `effectiveUntil` so the exception cannot live forever;
+#   3. prefer upgrading the dependency (see the CVSS >= 7 Dependency-Check
+#      gate) over suppressing a finding.
+#
+# Example (do not enable without the three steps above):
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2026-12-31
+# reason = "Unreachable in this service: <advisory URL> + compensating control"
+#
+# No ignores are active at present: every currently reported advisory has a
+# fixed version, so the correct remediation is a dependency upgrade.

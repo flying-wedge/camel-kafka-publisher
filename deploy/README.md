@@ -45,7 +45,23 @@ Kafka topics are created by the `kafka-init` service. The app uses
 
 1. Build and push the image. Pin the immutable digest in
    `deploy/kubernetes/deployment.yaml` (`image: ghcr.io/...@sha256:...`) and set
-   `checksum/config` to the ConfigMap hash in CI.
+   `checksum/config` to the ConfigMap hash in CI. The committed
+   `deployment.yaml` is an explicitly marked envsubst template; render it before
+   applying:
+
+   ```bash
+   export IMAGE_REF="ghcr.io/<owner>/<repo>@$(crane digest ghcr.io/<owner>/<repo>:<tag>)"
+   export CONFIG_HASH="$(sha256sum deploy/kubernetes/configmap.yaml | cut -d' ' -f1)"
+   envsubst '${IMAGE_REF} ${CONFIG_HASH}' \
+     < deploy/kubernetes/deployment.yaml > /tmp/deployment.rendered.yaml
+   kubectl apply -f /tmp/deployment.rendered.yaml
+   ```
+
+   `scripts/lint-infra.sh` rejects literal `replace-with-config-hash`, all-zero
+   `sha256:` digests and `ghcr.io/your-org/` placeholders in any manifest, and
+   rejects unmarked `${...}` tokens. The release workflow publishes the image
+   digest; use that output for `IMAGE_REF`. `ALLOW_DEPLOY_PLACEHOLDERS=1 make lint`
+   is an explicit escape hatch for linting raw template sources only.
 2. Create `camel-kafka-secrets` from External Secrets, Sealed Secrets or a CSI
    secret store. `secret.example.yaml` is a template only; never commit real
    values.

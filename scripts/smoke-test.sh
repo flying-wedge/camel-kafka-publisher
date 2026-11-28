@@ -5,6 +5,7 @@
 # Checks readiness, publishes an event through the REST API, reads it back from
 # Kafka and verifies that Prometheus can scrape the application. It is used by
 # the CI smoke job and can be run manually after `docker compose up -d`.
+# Every check is mandatory: a missing service is a failure, never a skip.
 #
 set -euo pipefail
 
@@ -47,33 +48,35 @@ response=$(curl -fsS -u "${SMOKE_USER}:${SMOKE_PASS}" \
 grep -q '"status":"SUCCESS"' <<<"${response}" || fail "publish was not successful: ${response}"
 log "publish accepted"
 
-if docker compose ps --status running kafka 2>/dev/null | grep -q 'kafka'; then
-    log "waiting for ${CORRELATION_ID} on topic ${SMOKE_TOPIC}"
-    consumed=""
-    deadline=$((SECONDS + 30))
-    while (( SECONDS < deadline )); do
-        consumed=$(docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
-            --bootstrap-server kafka:9092 \
-            --topic "${SMOKE_TOPIC}" \
-            --from-beginning \
-            --timeout-ms 3000 2>/dev/null | grep "${CORRELATION_ID}" || true)
-        [[ -n "${consumed}" ]] && break
-        sleep 1
-    done
-    [[ -n "${consumed}" ]] || fail "event ${CORRELATION_ID} was not found on ${SMOKE_TOPIC}"
-    log "consume verified"
-else
-    log "kafka service not running in compose; skipping consume check"
-fi
+# The Kafka round trip is the point of this test. If the broker is not part of
+# the running Compose project, fail loudly instead of silently skipping.
+docker compose ps --status running kafka 2>/dev/null | grep -q 'kafka' \
+    || fail "kafka is not running in the Compose project '${COMPOSE_PROJECT}'"
 
+log "waiting for ${CORRELATION_ID} on topic ${SMOKE_TOPIC}"
+consumed=""
+deadline=$((SECONDS + 30))
+while (( SECONDS < deadline )); do
+    # An empty poll result is expected until the consumer sees the record.
+    consumed=$(docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+        --bootstrap-server kafka:9092 \
+        --topic "${SMOKE_TOPIC}" \
+        --from-beginning \
+        --timeout-ms 3000 2>/dev/null | grep "${CORRELATION_ID}" || true)
+    [[ -n "${consumed}" ]] && break
+    sleep 1
+done
+[[ -n "${consumed}" ]] || fail "event ${CORRELATION_ID} was not found on ${SMOKE_TOPIC}"
+log "consume verified"
+
+# Prometheus must be reachable on the Compose network and report a healthy
+# scrape target. A transport failure or empty response is a hard failure.
 targets=$(docker run --rm --network "${NETWORK}" \
     alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc \
-    wget -qO- http://camel-kafka-prometheus:9090/api/v1/targets 2>/dev/null || true)
-if [[ -n "${targets}" ]]; then
-    grep -q '"health":"up"' <<<"${targets}" || fail "prometheus target is not up"
-    log "prometheus scrape verified"
-else
-    log "prometheus not reachable from ${NETWORK}; skipping scrape check"
-fi
+    wget -qO- http://camel-kafka-prometheus:9090/api/v1/targets) \
+    || fail "prometheus is not reachable from network '${NETWORK}'"
+[[ -n "${targets}" ]] || fail "prometheus /api/v1/targets returned no data"
+grep -q '"health":"up"' <<<"${targets}" || fail "no prometheus scrape target is UP"
+log "prometheus scrape verified"
 
 log "all checks passed (correlationId=${CORRELATION_ID})"

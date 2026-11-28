@@ -1,6 +1,14 @@
-# Default owners for everything in this repository.
-* @your-org/platform-security
-/.github/workflows/ @your-org/platform-security
-/deploy/ @your-org/platform-security
-/Dockerfile @your-org/platform-security
-/SECURITY.md @your-org/platform-security
+# CODEOWNERS is intentionally left without rules: no real GitHub user or team
+# could be verified for this repository, and `@your-org/...` placeholders are
+# invalid owners that silently disable review requirements.
+#
+# Configure it in the GitHub UI (or here) with existing owners, for example:
+#
+#   *                       @<real-user-or-team>
+#   /.github/workflows/     @<real-security-team>
+#   /deploy/                @<real-platform-team>
+#   /Dockerfile             @<real-platform-team>
+#   /SECURITY.md            @<real-security-team>
+#
+# Until then, protect the `CI success` check in branch protection instead of
+# assuming a CODEOWNERS-based review gate is active.

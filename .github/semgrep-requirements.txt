@@ -1,0 +1,4 @@
+# semgrep 1.95.0 still imports pkg_resources at runtime; keep setuptools below
+# the release that removed it.
+setuptools<81
+semgrep==1.95.0
