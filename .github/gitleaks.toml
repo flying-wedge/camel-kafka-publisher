@@ -1,4 +1,10 @@
-title = "Repository secret-scanning allowlist"
+title = "Repository secret-scanning configuration"
+
+# An explicit --config REPLACES gitleaks' built-in rules. Extend the defaults
+# first so the scan is a real secret scan, then allowlist only the documented
+# local-development defaults below. (gitleaks 8.28 syntax.)
+[extend]
+useDefault = true
 
 # The local-only credentials below are committed examples for the Compose
 # stack (compose.yaml, .env.example, smoke scripts). They are deliberately

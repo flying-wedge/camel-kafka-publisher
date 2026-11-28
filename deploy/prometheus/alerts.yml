@@ -62,7 +62,7 @@ groups:
           summary: "Dead letters could not be persisted"
           description: "A DLQ delivery failed and the local fallback also failed. Data loss is possible."
 
-      - alert: CamelKafkaCircuitOpen
+      - alert: ElevatedLoginFailures
         expr: increase(security_login_failures_total[10m]) > 50
         for: 5m
         labels:
@@ -71,6 +71,19 @@ groups:
         annotations:
           summary: "Elevated authentication failures"
           description: "Possible credential stuffing or brute-force activity."
+
+      # `publishing.circuits.open` is exported by Micrometer as
+      # `publishing_circuits_open` (gauge: 1 while the publishing circuit is
+      # open). Alert only after it stays open for a few minutes.
+      - alert: CamelKafkaPublishingCircuitOpen
+        expr: publishing_circuits_open == 1
+        for: 3m
+        labels:
+          severity: critical
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Publishing circuit breaker is open"
+          description: "The publishing circuit has been open for over 3 minutes; publishes are failing fast."
 
       - alert: CamelKafkaHttp5xx
         expr: |

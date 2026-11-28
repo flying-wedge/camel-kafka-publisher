@@ -2,8 +2,18 @@
 
 ## Reporting a vulnerability
 
+> **⚠️ CONFIGURATION REQUIRED BEFORE USE — THIS REPOSITORY IS NOT
+> RELEASE-READY AS SHIPPED.** The address below is a deliberately non-working
+> placeholder on the reserved `.invalid` domain. Replace
+> `security-contact@your-domain.invalid` with a monitored security mailbox
+> before publishing, deploying or announcing this project. The release gate
+> (`./scripts/lint-infra.sh --release-check`, run by `.github/workflows/release.yml`)
+> fails while this placeholder remains, so no release can be published with a
+> broken reporting address.
+
 Do not open a public issue for a suspected vulnerability. Email the
-maintainers at security@example.com with:
+maintainers at **security-contact@your-domain.invalid** (PLACEHOLDER — replace
+before use) with:
 
 - affected version or commit,
 - a minimal reproduction,

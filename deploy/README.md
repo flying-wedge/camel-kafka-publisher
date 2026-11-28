@@ -43,39 +43,61 @@ Kafka topics are created by the `kafka-init` service. The app uses
 
 ## Kubernetes
 
-1. Build and push the image. Pin the immutable digest in
-   `deploy/kubernetes/deployment.yaml` (`image: ghcr.io/...@sha256:...`) and set
-   `checksum/config` to the ConfigMap hash in CI. The committed
-   `deployment.yaml` is an explicitly marked envsubst template; render it before
-   applying:
+Prerequisites: `kubectl`, `kustomize` (or a `kubectl` with built-in Kustomize),
+`crane` (to resolve a tag to a digest) and a secret manager that can create the
+`camel-kafka-secrets` Secret. The committed manifests are concrete —
+`kubectl kustomize deploy/kubernetes` renders a valid set with no separate
+templating step.
+
+1. Build and push the image, then pin its **immutable digest** with Kustomize's
+   `images` transformer. The default `image:` in `deployment.yaml`
+   (`camel-kafka-publisher:1.0.0`) matches the local `docker build` above and is
+   only suitable for a local cluster:
 
    ```bash
-   export IMAGE_REF="ghcr.io/<owner>/<repo>@$(crane digest ghcr.io/<owner>/<repo>:<tag>)"
-   export CONFIG_HASH="$(sha256sum deploy/kubernetes/configmap.yaml | cut -d' ' -f1)"
-   envsubst '${IMAGE_REF} ${CONFIG_HASH}' \
-     < deploy/kubernetes/deployment.yaml > /tmp/deployment.rendered.yaml
-   kubectl apply -f /tmp/deployment.rendered.yaml
+   export IMAGE="ghcr.io/<owner>/<repo>:<tag>"
+   export DIGEST="$(crane digest "${IMAGE}")"
+   (
+     cd deploy/kubernetes
+     kustomize edit set image camel-kafka-publisher="${IMAGE%:*}@${DIGEST}"
+   )
+   kubectl kustomize deploy/kubernetes   # inspect before applying
    ```
 
-   `scripts/lint-infra.sh` rejects literal `replace-with-config-hash`, all-zero
-   `sha256:` digests and `ghcr.io/your-org/` placeholders in any manifest, and
-   rejects unmarked `${...}` tokens. The release workflow publishes the image
-   digest; use that output for `IMAGE_REF`. `ALLOW_DEPLOY_PLACEHOLDERS=1 make lint`
-   is an explicit escape hatch for linting raw template sources only.
-2. Create `camel-kafka-secrets` from External Secrets, Sealed Secrets or a CSI
-   secret store. `secret.example.yaml` is a template only; never commit real
-   values.
-3. Update the host and TLS secret in `deploy/kubernetes/ingress.yaml`.
-4. Point `KAFKA_BROKERS` in `deploy/kubernetes/configmap.yaml` at your managed
-   Kafka bootstrap endpoint and set `TRUSTED_PROXY_RANGES` to the ingress
-   CIDRs.
-5. Apply:
+   Equivalently, edit `deploy/kubernetes/kustomization.yaml` directly:
 
-```bash
-kubectl apply -f deploy/kubernetes/namespace.yaml
-kubectl apply -f deploy/kubernetes/secret.example.yaml
-kubectl apply -k deploy/kubernetes
-```
+   ```yaml
+   images:
+     - name: camel-kafka-publisher
+       newName: ghcr.io/<owner>/<repo>
+       digest: sha256:<64 hex from crane digest>
+   ```
+
+   The ConfigMap is generated from `configmap.properties`. Kustomize appends a
+   content hash to its name and rewrites the Deployment's `configMapRef`, so a
+   config change rolls the pods on the next apply — there is no hand-maintained
+   `checksum/config` annotation to update.
+
+   `scripts/lint-infra.sh` rejects literal `replace-with-` values, all-zero
+   `sha256:` digests and `your-org/` placeholders in deployable manifests, and
+   requires a **per-file** `# templated-with: envsubst` marker for any `${...}`
+   token. Files named `*.example.yaml` are documentation and are exempt from
+   the placeholder check. `ALLOW_DEPLOY_PLACEHOLDERS=1 make lint` is an explicit
+   escape hatch for linting raw template sources only.
+2. Create `camel-kafka-secrets` from External Secrets, Sealed Secrets or a CSI
+   secret store. **`secret.example.yaml` is documentation only: never apply
+   it.** Its `replace-with-*` values are deliberately non-deployable and the
+   application rejects them at startup outside local/dev profiles.
+3. Update the host and TLS secret in `deploy/kubernetes/ingress.yaml`.
+4. Point `KAFKA_BROKERS` in `deploy/kubernetes/configmap.properties` at your
+   managed Kafka bootstrap endpoint and set `TRUSTED_PROXY_RANGES` to the
+   ingress CIDRs.
+5. Apply everything with one command (the Namespace is part of the
+   kustomization, so no separate namespace apply is needed):
+
+   ```bash
+   kubectl apply -k deploy/kubernetes
+   ```
 
 The deployment runs the `prod` Spring profile, which:
 

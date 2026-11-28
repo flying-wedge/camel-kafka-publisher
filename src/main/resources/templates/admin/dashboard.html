@@ -176,9 +176,11 @@
                 </table>
             </div>
             <div class="obs-links">
-                <a href="/actuator/health" target="_blank" rel="noopener">Actuator Health</a>
-                <a href="/actuator/metrics" target="_blank" rel="noopener">Actuator Metrics</a>
-                <a href="/actuator/prometheus" target="_blank" rel="noopener">Prometheus Scrape</a>
+                <!-- Actuator/Prometheus live on the separate management port
+                     (8081) and are deliberately not routed by the public
+                     ingress. Link only to application-port equivalents. -->
+                <a href="/api/v1/observability/health" target="_blank" rel="noopener">Health JSON</a>
+                <a href="/admin/api/metrics" target="_blank" rel="noopener">Metrics JSON</a>
                 <a href="/admin/api/observability" target="_blank" rel="noopener">Observability JSON</a>
             </div>
         </div>

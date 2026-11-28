@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint browser
+.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint release-check browser
 
 help:
 	@echo "Targets:"
@@ -16,6 +16,7 @@ help:
 	@echo "  down          Stop the stack and remove containers, networks and volumes"
 	@echo "  security-scan Run OWASP Dependency-Check (CVSS >= 7 gate)"
 	@echo "  lint          Run shellcheck, hadolint, kubeconform, kube-linter and placeholder checks"
+	@echo "  release-check Verify release prerequisites (currently: SECURITY.md contact configured)"
 	@echo "  browser       Run the opt-in Playwright dashboard test"
 	@echo "  clean         Remove Maven build output"
 
@@ -59,6 +60,9 @@ security-scan:
 
 lint:
 	./scripts/lint-infra.sh
+
+release-check:
+	./scripts/lint-infra.sh --release-check
 
 browser:
 	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
