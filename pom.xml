@@ -411,16 +411,16 @@
             <artifactId>awaitility</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- Logback appenders are used by log-capture assertions in tests. -->
+        <!-- Logback is the runtime logging backend; tests also use its appenders
+             to capture log output, so dependency:analyze must ignore the
+             "test-only" classification (see maven-dependency-plugin config). -->
         <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-core</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -571,6 +571,9 @@
                         <ignoredDependency>com.fasterxml.jackson.core:jackson-core</ignoredDependency>
                         <!-- Camel's starter auto-configuration references camel-mock at runtime. -->
                         <ignoredDependency>org.apache.camel:camel-mock</ignoredDependency>
+                        <!-- Runtime logging backend, also used directly by log-capturing tests. -->
+                        <ignoredDependency>ch.qos.logback:logback-classic</ignoredDependency>
+                        <ignoredDependency>ch.qos.logback:logback-core</ignoredDependency>
                     </ignoredDependencies>
                 </configuration>
                 <executions>
