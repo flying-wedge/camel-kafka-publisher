@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -93,6 +94,10 @@ public class DeadLetterService {
     private static final int DEFAULT_RETENTION_DAYS = 7;
     private static final String DEFAULT_PAYLOAD_EXPOSURE = "truncate";
     private static final String REDACTED_BODY = "[REDACTED]";
+    /** Bearer tokens and credential-like key/value pairs in failure reasons. */
+    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]+");
+    private static final Pattern CREDENTIAL_PAIR =
+            Pattern.compile("(?i)\\b(password|passwd|secret|token|api[-_]?key)\\s*[:=]\\s*[^\\s,;]+");
 
     private final DeadLetterProperties properties;
     private final ProducerTemplate producerTemplate;
@@ -473,7 +478,9 @@ public class DeadLetterService {
         if (value == null) {
             return "";
         }
-        return value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+        String flattened = value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+        String withoutCredentials = CREDENTIAL_PAIR.matcher(flattened).replaceAll("$1=[REDACTED]");
+        return BEARER_TOKEN.matcher(withoutCredentials).replaceAll("bearer [REDACTED]");
     }
 
     private enum PayloadExposure {

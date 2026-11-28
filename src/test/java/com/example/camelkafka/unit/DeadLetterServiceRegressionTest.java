@@ -141,6 +141,8 @@ class DeadLetterServiceRegressionTest {
     @Test
     @DisplayName("Secrets in the failed payload and reason are not persisted in clear text")
     void redactsSecretsFromFallbackStore() throws Exception {
+        service = new DeadLetterService(properties, producerTemplate, new SimpleMeterRegistry(),
+                "redact", 512, 7);
         String body = "{\"eventType\":\"ORDER\",\"password\":\"hunter2\",\"token\":\"secret-token\"}";
 
         assertThat(service.storeFallback(exchange("secret-1", "events.a", "ORDER", body),
