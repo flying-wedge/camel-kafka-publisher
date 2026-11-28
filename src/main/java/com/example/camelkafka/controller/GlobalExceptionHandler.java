@@ -22,6 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -166,31 +167,36 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Returns sanitized Problem Details for unexpected failures and preserves
-     * the status of Spring exceptions that implement {@link ErrorResponse}.
+     * Returns sanitized Problem Details for unexpected failures.
      *
-     * <p>Exception messages are logged with the correlation identifier but are
-     * never returned to the caller.</p>
+     * <p>Framework {@code ErrorResponse} bodies are deliberately not returned
+     * verbatim because they can carry internal exception details: their status
+     * is preserved but the body is rebuilt from a generic message. Only
+     * {@link ResponseStatusException} keeps its explicit reason; all other
+     * failures use a generic detail with a correlation identifier.</p>
      *
      * @param ex unexpected exception
-     * @return original status for framework errors, otherwise 500
+     * @return sanitized Problem Details with a preserved framework status where available
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex) {
-        if (ex instanceof ErrorResponse errorResponse) {
-            return ResponseEntity.status(errorResponse.getStatusCode()).body(errorResponse.getBody());
+        if (ex instanceof ResponseStatusException responseStatus) {
+            return handleResponseStatus(responseStatus);
         }
 
         String correlationId = MDC.get(MdcKeys.CORRELATION_ID);
         LOG.error("request_failed correlationId={} type={} reason={}",
                 correlationId, ex.getClass().getName(), ex.getMessage(), ex);
 
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
-                "Unexpected server error");
-        problem.setTitle("Internal server error");
+        HttpStatusCode status = ex instanceof ErrorResponse errorResponse
+                ? errorResponse.getStatusCode() : HttpStatus.INTERNAL_SERVER_ERROR;
+        boolean serverError = status.value() == HttpStatus.INTERNAL_SERVER_ERROR.value();
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status,
+                serverError ? "Unexpected server error" : "Request failed");
+        problem.setTitle(serverError ? "Internal server error" : "Request failed");
         if (correlationId != null && !correlationId.isBlank()) {
             problem.setProperty(PROPERTY_CORRELATION_ID, correlationId);
         }
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(problem);
+        return ResponseEntity.status(status).body(problem);
     }
 }

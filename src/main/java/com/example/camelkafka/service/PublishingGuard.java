@@ -99,6 +99,40 @@ public class PublishingGuard {
     }
 
     /**
+     * Resolves a half-open probe without reporting a delivery outcome.
+     *
+     * <p>Callers that were admitted as a probe but returned early (for example
+     * a duplicate idempotency key) must call this method on every exit path;
+     * otherwise the circuit would remain half-open with no probe in flight and
+     * reject every subsequent request until restart.</p>
+     */
+    public synchronized void completeProbe() {
+        probeInFlight = false;
+    }
+
+    /**
+     * Resolves a half-open probe with a delivery outcome.
+     *
+     * @param success whether the probed delivery succeeded
+     */
+    public void completeProbe(boolean success) {
+        if (success) {
+            recordSuccess();
+        } else {
+            recordFailure();
+        }
+    }
+
+    /**
+     * Returns whether a half-open probe is currently in flight.
+     *
+     * @return {@code true} while a probe has not been resolved
+     */
+    public synchronized boolean isProbeInFlight() {
+        return probeInFlight;
+    }
+
+    /**
      * Returns whether the circuit is currently open.
      *
      * @return {@code true} when requests are rejected

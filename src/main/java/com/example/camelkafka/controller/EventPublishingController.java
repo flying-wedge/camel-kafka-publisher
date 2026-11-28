@@ -40,6 +40,7 @@ import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -53,9 +54,10 @@ import java.util.Objects;
 /**
  * REST API for publishing single events or batches through the Camel route.
  *
- * <p>Requests are validated before reaching the service. A failed publication
- * is reported with HTTP 503 and a structured {@link PublishResponse} so clients
- * can correlate the failure with server logs.</p>
+ * <p>Requests are validated before reaching the service. Failures are mapped
+ * by {@link PublishErrorHttpMapper} to meaningful HTTP statuses and a structured
+ * {@link PublishResponse}, so clients can correlate the failure with server
+ * logs and retry only when the failure is transient.</p>
  */
 @RestController
 @RequestMapping(ApiPaths.EVENTS)
@@ -66,17 +68,33 @@ public class EventPublishingController {
 
     private final EventPublisherService publisherService;
     private final PublishingProperties publishingProperties;
+    private final PublishErrorHttpMapper errorMapper;
 
     /**
-     * Creates the controller.
+     * Creates the controller without a Spring-managed error mapper.
      *
      * @param publisherService service that routes events through Camel
      * @param publishingProperties externalized batch limits
      */
     public EventPublishingController(EventPublisherService publisherService,
                                      PublishingProperties publishingProperties) {
+        this(publisherService, publishingProperties, new PublishErrorHttpMapper(null));
+    }
+
+    /**
+     * Creates the controller with the shared error mapper.
+     *
+     * @param publisherService service that routes events through Camel
+     * @param publishingProperties externalized batch limits
+     * @param errorMapper shared code-to-status mapper
+     */
+    @Autowired
+    public EventPublishingController(EventPublisherService publisherService,
+                                     PublishingProperties publishingProperties,
+                                     PublishErrorHttpMapper errorMapper) {
         this.publisherService = publisherService;
         this.publishingProperties = publishingProperties;
+        this.errorMapper = errorMapper == null ? new PublishErrorHttpMapper(null) : errorMapper;
     }
 
     /**
@@ -116,12 +134,11 @@ public class EventPublishingController {
         if (AppStatus.SUCCESS.equals(response.getStatus())) {
             LOG.info("event_publish_accepted eventType={} topic={} correlationId={} durationMs={}",
                     response.getEventType(), response.getTopic(), correlationId, response.getDurationMs());
-            return ResponseEntity.ok(response);
+        } else {
+            LOG.warn("event_publish_rejected eventType={} topic={} correlationId={} reason={}",
+                    response.getEventType(), response.getTopic(), correlationId, response.getMessage());
         }
-
-        LOG.warn("event_publish_rejected eventType={} topic={} correlationId={} reason={}",
-                response.getEventType(), response.getTopic(), correlationId, response.getMessage());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(response);
+        return errorMapper.single(response);
     }
 
     /**
@@ -161,6 +178,6 @@ public class EventPublishingController {
         LOG.info("event_batch_published requested={} failures={} correlationId={}",
                 requests.size(), failures, responses.isEmpty() ? MDC.get(MdcKeys.CORRELATION_ID)
                         : responses.get(0).getCorrelationId());
-        return ResponseEntity.ok(responses);
+        return errorMapper.batch(responses);
     }
 }
