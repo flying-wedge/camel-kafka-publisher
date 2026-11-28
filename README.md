@@ -87,6 +87,8 @@ Key groups:
 | Server | `SERVER_PORT`, `SERVER_SHUTDOWN`, `SHUTDOWN_TIMEOUT`, `MANAGEMENT_PORT` | `SERVER_PORT=8080`, `MANAGEMENT_PORT=8081` |
 | Application | `APP_NAME`, `APP_VERSION`, `APP_ENV` | `APP_ENV=staging` |
 | Kafka | `KAFKA_BROKERS`, `DEFAULT_TOPIC`, `KAFKA_RETRIES`, `KAFKA_ACKS`, `KAFKA_CLIENT_ID`, `KAFKA_COMPRESSION_TYPE`, `KAFKA_DLQ_ENDPOINT`, `KAFKA_ENABLE_IDEMPOTENCE`, `KAFKA_HEALTH_TIMEOUT_MS` | `KAFKA_BROKERS=broker:9092` |
+| Log-only consumer | `KAFKA_CONSUMER_ENABLED`, `KAFKA_CONSUMER_TOPIC`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CONSUMER_AUTO_OFFSET_RESET` | `KAFKA_CONSUMER_ENABLED=true` |
+| DLQ retention / exposure | `DLQ_RETENTION_DAYS`, `DLQ_PAYLOAD_EXPOSURE`, `DLQ_MAX_PAYLOAD_CHARS` | `DLQ_PAYLOAD_EXPOSURE=redact` |
 | Publishing | `ALLOWED_TOPIC_PATTERN`, `MAX_BATCH_SIZE`, `KAFKA_MAX_REDELIVERIES`, `KAFKA_REDELIVERY_DELAY_MS`, `KAFKA_REDELIVERY_BACKOFF_MULTIPLIER` | `ALLOWED_TOPIC_PATTERN=events\\..*` |
 | Security | `APP_SECURITY_*_USERNAME`, `_PASSWORD`, `_ROLES` | `APP_SECURITY_ADMIN_PASSWORD=change-me` |
 | Request protection | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`, `MAX_REQUEST_BYTES`, `ALLOW_METRICS_RESET`, `TRUSTED_PROXY_RANGES`, `LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCKOUT_MS` | `TRUSTED_PROXY_RANGES=10.0.0.0/8` |
@@ -107,6 +109,12 @@ The Kafka topic is selected per request (`PublishRequest.topic`) or falls back
 to `DEFAULT_TOPIC`. Topics must match the configured allowlist (strict
 Kafka-safe characters by default) and are passed to Camel through the
 `KafkaConstants.OVERRIDE_TOPIC` header, never interpolated into an endpoint URI.
+
+An optional **log-only consumer** reads a separate topic (`events.consumer` by
+default) and logs each message at INFO without processing, publishing or
+recording metrics. Enable it with `KAFKA_CONSUMER_ENABLED=true` and set
+`KAFKA_CONSUMER_TOPIC` / `KAFKA_CONSUMER_GROUP` as needed. It is disabled by
+default so no consumer group is created in existing deployments or tests.
 
 ---
 
