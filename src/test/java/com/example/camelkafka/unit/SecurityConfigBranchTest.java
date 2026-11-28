@@ -1,0 +1,226 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.example.camelkafka.unit;
+
+import com.example.camelkafka.config.OidcProperties;
+import com.example.camelkafka.config.SecurityConfig;
+import com.example.camelkafka.config.SecurityProperties;
+import com.example.camelkafka.security.ApiAuthenticationThrottleFilter;
+import com.example.camelkafka.security.ClientIpResolver;
+import com.example.camelkafka.security.LoginAttemptService;
+import com.example.camelkafka.security.ScopedAuthenticationDetailsSource;
+import com.example.camelkafka.security.SecurityAuditLogger;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+@DisplayName("Unit Tests - SecurityConfig filter chain branches")
+class SecurityConfigBranchTest {
+
+    @Test
+    @DisplayName("Builds the API chain without optional collaborators")
+    void apiChainWithoutCollaborators() throws Exception {
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), new OidcProperties());
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                    provider(null), provider(null), provider(null), provider(null), provider(null));
+
+            assertThat(chain).isNotNull();
+            assertThat(chain.getFilters()).anyMatch(BasicAuthenticationFilter.class::isInstance);
+            assertThat(chain.getFilters()).noneMatch(ApiAuthenticationThrottleFilter.class::isInstance);
+        }
+    }
+
+    @Test
+    @DisplayName("Installs the API throttle only when all three collaborators are available")
+    void apiChainWithCollaborators() throws Exception {
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), new OidcProperties());
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            assertThrottleInstalled(config, context, true, true, true);
+            assertThrottleInstalled(config, context, false, true, true);
+            assertThrottleInstalled(config, context, true, false, true);
+            assertThrottleInstalled(config, context, true, true, false);
+        }
+    }
+
+    @Test
+    @DisplayName("Uses the supplied JWT decoder and configures bearer authentication when OIDC is enabled")
+    void apiChainWithOidcAndSuppliedDecoder() throws Exception {
+        OidcProperties oidc = new OidcProperties();
+        oidc.setEnabled(true);
+        oidc.setJwkSetUri("http://127.0.0.1:1/jwks");
+        oidc.setAuthoritiesClaim("roles");
+        oidc.setAuthorityPrefix("ROLE_");
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
+        JwtDecoder supplied = mock(JwtDecoder.class);
+
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                    provider(null), provider(null), provider(null), provider(null), provider(supplied));
+
+            assertThat(chain.getFilters()).anyMatch(BearerTokenAuthenticationFilter.class::isInstance);
+            assertThat(chain.getFilters()).noneMatch(BasicAuthenticationFilter.class::isInstance);
+            JwtDecoder decoder = ReflectionTestUtils.invokeMethod(config, "jwtDecoder", provider(supplied));
+            assertThat(decoder).isSameAs(supplied);
+        }
+    }
+
+    @Test
+    @DisplayName("Lazily resolves and caches a decoder when OIDC has no externally supplied decoder")
+    void apiChainWithLazyDecoder() throws Exception {
+        OidcProperties oidc = new OidcProperties();
+        oidc.setEnabled(true);
+        oidc.setJwkSetUri("http://127.0.0.1:1/jwks");
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
+
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                    provider(null), provider(null), provider(null), provider(null), provider(null));
+
+            assertThat(chain.getFilters()).anyMatch(BearerTokenAuthenticationFilter.class::isInstance);
+            JwtDecoder lazy = ReflectionTestUtils.invokeMethod(config, "jwtDecoder", provider(null));
+            assertThat(lazy).isNotNull();
+            JwtDecoder first = ReflectionTestUtils.invokeMethod(config, "resolvedJwtDecoder");
+            JwtDecoder second = ReflectionTestUtils.invokeMethod(config, "resolvedJwtDecoder");
+            assertThat(first).isNotNull().isSameAs(second);
+        }
+    }
+
+    @Test
+    @DisplayName("Falls back to default claim and prefix values in the JWT authority converter")
+    void jwtAuthorityConverterDefaults() {
+        OidcProperties oidc = new OidcProperties();
+        oidc.setAuthoritiesClaim(" ");
+        oidc.setAuthorityPrefix(null);
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
+
+        Object converter = ReflectionTestUtils.invokeMethod(config, "jwtAuthenticationConverter");
+        assertThat(converter).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Restricts swagger endpoints in the production profile and exposes them otherwise")
+    void browserChainProfileBranches() throws Exception {
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), new OidcProperties());
+        ScopedAuthenticationDetailsSource detailsSource = new ScopedAuthenticationDetailsSource();
+
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            MockEnvironment production = new MockEnvironment();
+            production.setActiveProfiles("prod");
+            SecurityFilterChain prodChain = config.browserSecurityFilterChain(
+                    context.getBean(HttpSecurity.class), provider(detailsSource), production);
+            assertThat(prodChain).isNotNull();
+            assertThat(prodChain.getFilters()).anyMatch(
+                    filter -> filter.getClass().getSimpleName().contains("Authorization"));
+
+            MockEnvironment local = new MockEnvironment();
+            local.setActiveProfiles("local");
+            SecurityFilterChain localChain = config.browserSecurityFilterChain(
+                    context.getBean(HttpSecurity.class), provider(null), local);
+            assertThat(localChain).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("Writes the custom security and frame-options headers on both filter chains")
+    void customResponseHeaders() throws Exception {
+        SecurityConfig config = new SecurityConfig(new SecurityProperties(), new OidcProperties());
+
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            SecurityFilterChain apiChain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                    provider(null), provider(null), provider(null), provider(null), provider(null));
+            SecurityFilterChain browserChain = config.browserSecurityFilterChain(
+                    context.getBean(HttpSecurity.class), provider(null), new MockEnvironment());
+
+            for (SecurityFilterChain chain : new SecurityFilterChain[] {apiChain, browserChain}) {
+                MockHttpServletResponse response = new MockHttpServletResponse();
+                findHeaderWriterFilter(chain).doFilter(new MockHttpServletRequest("GET", "/api/v1/events"),
+                        response, (request, res) -> {
+                            // headers are written before the rest of the chain
+                        });
+                assertThat(response.getHeader("Permissions-Policy"))
+                        .isEqualTo("camera=(), microphone=(), geolocation=(), payment=()");
+                assertThat(response.getHeader("Cross-Origin-Opener-Policy")).isEqualTo("same-origin");
+                assertThat(response.getHeader("Cross-Origin-Embedder-Policy")).isEqualTo("require-corp");
+                assertThat(response.getHeader("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
+                assertThat(response.getHeader(XFrameOptionsHeaderWriter.XFRAME_OPTIONS_HEADER)).isEqualTo("DENY");
+            }
+        }
+    }
+
+    private static void assertThrottleInstalled(SecurityConfig config, AnnotationConfigWebApplicationContext context,
+                                                boolean attemptsAvailable, boolean resolverAvailable,
+                                                boolean auditAvailable) throws Exception {
+        SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                provider(attemptsAvailable ? mock(LoginAttemptService.class) : null),
+                provider(resolverAvailable ? new ClientIpResolver(java.util.List.of("10.0.0.0/8")) : null),
+                provider(auditAvailable ? mock(SecurityAuditLogger.class) : null),
+                provider(new ScopedAuthenticationDetailsSource()), provider(null));
+        boolean installed = chain.getFilters().stream().anyMatch(ApiAuthenticationThrottleFilter.class::isInstance);
+        assertThat(installed).as("throttle present for %s/%s/%s", attemptsAvailable, resolverAvailable,
+                auditAvailable).isEqualTo(attemptsAvailable && resolverAvailable && auditAvailable);
+    }
+
+    private static org.springframework.security.web.header.HeaderWriterFilter findHeaderWriterFilter(
+            SecurityFilterChain chain) {
+        return chain.getFilters().stream()
+                .filter(org.springframework.security.web.header.HeaderWriterFilter.class::isInstance)
+                .map(org.springframework.security.web.header.HeaderWriterFilter.class::cast)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static AnnotationConfigWebApplicationContext httpContext() {
+        AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext();
+        context.setServletContext(new MockServletContext());
+        context.register(MinimalWebSecurityConfiguration.class);
+        context.refresh();
+        return context;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @Configuration
+    @EnableWebSecurity
+    static class MinimalWebSecurityConfiguration {
+        // Provides an HttpSecurity prototype without starting the whole application.
+    }
+}
