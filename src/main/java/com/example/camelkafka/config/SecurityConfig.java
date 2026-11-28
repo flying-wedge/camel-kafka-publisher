@@ -163,6 +163,7 @@ public class SecurityConfig {
      * @param clientIpResolver shared trusted-proxy aware client resolver
      * @param audit audit logger
      * @param detailsSource details source preserving the forwarded chain and scope
+     * @param decoderProvider optional externally supplied JWT decoder (tests/custom issuers)
      * @return API security filter chain
      * @throws Exception if the filter chain cannot be built
      */
@@ -172,7 +173,8 @@ public class SecurityConfig {
                                                       ObjectProvider<LoginAttemptService> attempts,
                                                       ObjectProvider<ClientIpResolver> clientIpResolver,
                                                       ObjectProvider<SecurityAuditLogger> audit,
-                                                      ObjectProvider<ScopedAuthenticationDetailsSource> detailsSource)
+                                                      ObjectProvider<ScopedAuthenticationDetailsSource> detailsSource,
+                                                      ObjectProvider<JwtDecoder> decoderProvider)
             throws Exception {
         http
                 .securityMatcher(ApiPaths.API_ALL)
@@ -198,7 +200,7 @@ public class SecurityConfig {
 
         if (oidcProperties.isEnabled()) {
             http.oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt
-                    .decoder(jwtDecoder())
+                    .decoder(jwtDecoder(decoderProvider))
                     .jwtAuthenticationConverter(jwtAuthenticationConverter())));
         } else {
             ScopedAuthenticationDetailsSource source = detailsSource.getIfAvailable();
@@ -274,7 +276,11 @@ public class SecurityConfig {
                 .addHeaderWriter(CUSTOM_HEADERS);
     }
 
-    private JwtDecoder jwtDecoder() {
+    private JwtDecoder jwtDecoder(ObjectProvider<JwtDecoder> decoderProvider) {
+        JwtDecoder supplied = decoderProvider.getIfAvailable();
+        if (supplied != null) {
+            return supplied;
+        }
         return token -> resolvedJwtDecoder().decode(token);
     }
 
