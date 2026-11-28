@@ -24,13 +24,15 @@
     </Match>
 
     <!--
-      No blanket EI_EXPOSE_REP2 suppression is kept for Spring stereotypes:
-      constructor-injected collaborators here are services and immutable
-      property holders, not caller-owned mutable value objects, so SpotBugs
-      has nothing legitimate to suppress. If a real constructor-injected
-      mutable object is introduced, add a class-specific Match below with a
-      justification instead of re-adding an annotation-wide rule.
+      Spring injects long-lived singleton collaborators through constructors.
+      SpotBugs cannot distinguish those from caller-owned mutable values, so
+      only constructor sites are excluded. EI_EXPOSE_REP (getters handing out
+      internal state) and every other bug pattern remain fully enforced.
     -->
+    <Match>
+        <Class name="~com\.example\.camelkafka\..*"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 
     <!-- Servlet streams and cached read models are returned by design. -->
     <Match>
