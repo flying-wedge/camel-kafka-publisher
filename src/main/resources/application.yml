@@ -60,6 +60,13 @@ app:
     health-timeout-ms: ${KAFKA_HEALTH_TIMEOUT_MS:3000}
     health-cache-ms: ${KAFKA_HEALTH_CACHE_MS:10000}
     preflight-enabled: ${KAFKA_PREFLIGHT_ENABLED:false}
+    # Optional log-only consumer on a topic distinct from the producer default.
+    # Disabled by default so no consumer group is created in existing deployments/tests.
+    consumer:
+      enabled: ${KAFKA_CONSUMER_ENABLED:false}
+      topic: ${KAFKA_CONSUMER_TOPIC:events.consumer}
+      group-id: ${KAFKA_CONSUMER_GROUP:camel-kafka-consumer}
+      auto-offset-reset: ${KAFKA_CONSUMER_AUTO_OFFSET_RESET:earliest}
   publishing:
     # Strict default: Kafka-safe characters only. No endpoint-option injection.
     allowed-topic-pattern: "${ALLOWED_TOPIC_PATTERN:^[A-Za-z0-9._-]{1,249}$}"
@@ -78,6 +85,15 @@ app:
     max-retries: ${DLQ_MAX_RETRIES:2}
     retry-delay-ms: ${DLQ_RETRY_DELAY_MS:500}
     max-files-per-day: ${DLQ_MAX_FILES_PER_DAY:10}
+    # Retention is applied to every day, not only to today's fallback files.
+    retention-days: ${DLQ_RETENTION_DAYS:7}
+    # Payloads are stored base64-encoded (transport encoding, NOT encryption).
+    # Admin list/replay responses expose them according to this policy:
+    #   truncate (default): at most max-payload-chars characters per payload
+    #   redact: never return payload contents
+    #   full: return the whole payload (trusted admins only)
+    payload-exposure: ${DLQ_PAYLOAD_EXPOSURE:truncate}
+    max-payload-chars: ${DLQ_MAX_PAYLOAD_CHARS:512}
   idempotency:
     enabled: ${IDEMPOTENCY_ENABLED:true}
     ttl-ms: ${IDEMPOTENCY_TTL_MS:86400000}

@@ -85,7 +85,10 @@ public class MessageMetricsService {
     private final Map<String, AtomicLong> eventTypeCounts = new ConcurrentHashMap<>();
     private final Map<String, AtomicLong> topicCounts = new ConcurrentHashMap<>();
     private final Deque<MessageMetric> recentMessages = new ConcurrentLinkedDeque<>();
-    private final List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
+    private final List<Long> latencies = new ArrayList<>();
+
+    /** Guards the bounded windows, distributions and reset so they stay consistent. */
+    private final Object metricsLock = new Object();
 
     private final Counter successCounter;
     private final Counter failureCounter;
@@ -163,52 +166,49 @@ public class MessageMetricsService {
 
     private void recordDetails(String correlationId, String eventType, String topic, String key,
                                String status, long durationMs, String errorMessage, int payloadSize) {
-        if (eventType != null && !eventType.isBlank()) {
-            incrementBounded(eventTypeCounts, eventType);
-        }
+        synchronized (metricsLock) {
+            if (eventType != null && !eventType.isBlank()) {
+                incrementBounded(eventTypeCounts, eventType);
+            }
 
-        if (topic != null && !topic.isBlank()) {
-            incrementBounded(topicCounts, topic);
-        }
+            if (topic != null && !topic.isBlank()) {
+                incrementBounded(topicCounts, topic);
+            }
 
-        MessageMetric metric = new MessageMetric(
-                correlationId, eventType, topic, key, status, durationMs, errorMessage, payloadSize
-        );
+            MessageMetric metric = new MessageMetric(
+                    correlationId, eventType, topic, key, status, durationMs, errorMessage, payloadSize
+            );
 
-        recentMessages.addFirst(metric);
-        while (recentMessages.size() > MAX_RECENT_HISTORY) {
-            recentMessages.pollLast();
-        }
+            recentMessages.addFirst(metric);
+            while (recentMessages.size() > MAX_RECENT_HISTORY) {
+                recentMessages.pollLast();
+            }
 
-        latencies.add(durationMs);
-        if (latencies.size() > MAX_LATENCY_SAMPLES) {
-            // Keep a recent rolling window for latency statistics.
-            synchronized (latencies) {
-                if (latencies.size() > MAX_LATENCY_SAMPLES) {
-                    latencies.subList(0, latencies.size() - MAX_LATENCY_SAMPLES).clear();
-                }
+            latencies.add(durationMs);
+            if (latencies.size() > MAX_LATENCY_SAMPLES) {
+                // Keep a recent rolling window for latency statistics.
+                latencies.subList(0, latencies.size() - MAX_LATENCY_SAMPLES).clear();
             }
         }
     }
 
     /**
      * Increments a bounded distribution, folding unseen values into an overflow
-     * bucket once the limit is reached.
+     * bucket once the limit is reached. The caller holds {@link #metricsLock},
+     * so the size check and insertion are atomic with respect to reset and to
+     * other recordings.
      *
      * @param counts distribution map
      * @param key observed value
      */
     private void incrementBounded(Map<String, AtomicLong> counts, String key) {
-        AtomicLong existing = counts.get(key);
-        if (existing != null) {
-            existing.incrementAndGet();
-            return;
+        AtomicLong counter = counts.get(key);
+        if (counter == null) {
+            counter = counts.size() < MAX_DISTRIBUTION_KEYS
+                    ? counts.computeIfAbsent(key, ignored -> new AtomicLong(0))
+                    : counts.computeIfAbsent(OVERFLOW_KEY, ignored -> new AtomicLong(0));
         }
-        if (counts.size() < MAX_DISTRIBUTION_KEYS) {
-            counts.computeIfAbsent(key, ignored -> new AtomicLong(0)).incrementAndGet();
-        } else {
-            counts.computeIfAbsent(OVERFLOW_KEY, ignored -> new AtomicLong(0)).incrementAndGet();
-        }
+        counter.incrementAndGet();
     }
 
     /**
@@ -235,42 +235,40 @@ public class MessageMetricsService {
         metrics.setUptimeSeconds(uptimeSeconds);
         metrics.setThroughputPerSecond(Math.round((double) processed / uptimeSeconds * 100.0) / 100.0);
 
-        List<Long> latencySnapshot;
-        synchronized (latencies) {
-            latencySnapshot = new ArrayList<>(latencies);
+        synchronized (metricsLock) {
+            List<Long> latencySnapshot = new ArrayList<>(latencies);
+            if (!latencySnapshot.isEmpty()) {
+                Collections.sort(latencySnapshot);
+                long sum = latencySnapshot.stream().mapToLong(Long::longValue).sum();
+                metrics.setAverageLatencyMs(Math.round((double) sum / latencySnapshot.size() * 10.0) / 10.0);
+                metrics.setMinLatencyMs(latencySnapshot.get(0));
+                metrics.setMaxLatencyMs(latencySnapshot.get(latencySnapshot.size() - 1));
+
+                int p95Index = (int) Math.ceil(0.95 * latencySnapshot.size()) - 1;
+                p95Index = Math.max(0, Math.min(p95Index, latencySnapshot.size() - 1));
+                metrics.setP95LatencyMs(latencySnapshot.get(p95Index));
+            } else {
+                metrics.setAverageLatencyMs(0.0);
+                metrics.setMinLatencyMs(0);
+                metrics.setMaxLatencyMs(0);
+                metrics.setP95LatencyMs(0.0);
+            }
+
+            Map<String, Long> eventsTypeMap = new HashMap<>();
+            eventTypeCounts.forEach((key, value) -> eventsTypeMap.put(key, value.get()));
+            metrics.setEventsByType(eventsTypeMap);
+
+            Map<String, Long> eventsTopicMap = new HashMap<>();
+            topicCounts.forEach((key, value) -> eventsTopicMap.put(key, value.get()));
+            metrics.setEventsByTopic(eventsTopicMap);
+
+            metrics.setRecentMessages(new ArrayList<>(recentMessages));
         }
-
-        if (!latencySnapshot.isEmpty()) {
-            Collections.sort(latencySnapshot);
-            long sum = latencySnapshot.stream().mapToLong(Long::longValue).sum();
-            metrics.setAverageLatencyMs(Math.round((double) sum / latencySnapshot.size() * 10.0) / 10.0);
-            metrics.setMinLatencyMs(latencySnapshot.get(0));
-            metrics.setMaxLatencyMs(latencySnapshot.get(latencySnapshot.size() - 1));
-
-            int p95Index = (int) Math.ceil(0.95 * latencySnapshot.size()) - 1;
-            p95Index = Math.max(0, Math.min(p95Index, latencySnapshot.size() - 1));
-            metrics.setP95LatencyMs(latencySnapshot.get(p95Index));
-        } else {
-            metrics.setAverageLatencyMs(0.0);
-            metrics.setMinLatencyMs(0);
-            metrics.setMaxLatencyMs(0);
-            metrics.setP95LatencyMs(0.0);
-        }
-
-        Map<String, Long> eventsTypeMap = new HashMap<>();
-        eventTypeCounts.forEach((key, value) -> eventsTypeMap.put(key, value.get()));
-        metrics.setEventsByType(eventsTypeMap);
-
-        Map<String, Long> eventsTopicMap = new HashMap<>();
-        topicCounts.forEach((key, value) -> eventsTopicMap.put(key, value.get()));
-        metrics.setEventsByTopic(eventsTopicMap);
 
         Map<String, Long> statusMap = new HashMap<>();
         statusMap.put(AppStatus.SUCCESS, succeeded);
         statusMap.put(AppStatus.FAILED, failed);
         metrics.setEventsByStatus(statusMap);
-
-        metrics.setRecentMessages(new ArrayList<>(recentMessages));
 
         return metrics;
     }
@@ -285,10 +283,10 @@ public class MessageMetricsService {
         totalProcessed.set(0);
         totalSucceeded.set(0);
         totalFailed.set(0);
-        eventTypeCounts.clear();
-        topicCounts.clear();
-        recentMessages.clear();
-        synchronized (latencies) {
+        synchronized (metricsLock) {
+            eventTypeCounts.clear();
+            topicCounts.clear();
+            recentMessages.clear();
             latencies.clear();
         }
         LOG.info("message_metrics_reset");

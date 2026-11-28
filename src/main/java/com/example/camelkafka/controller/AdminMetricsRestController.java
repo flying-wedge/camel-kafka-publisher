@@ -20,9 +20,10 @@ package com.example.camelkafka.controller;
 import com.example.camelkafka.api.ApiPaths;
 import com.example.camelkafka.api.ApiSecurity;
 import com.example.camelkafka.api.ApiTags;
-import com.example.camelkafka.api.AppStatus;
 import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.model.DashboardMetrics;
+import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.service.AdminOperationsFacade;
 import com.example.camelkafka.service.MessageMetricsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -33,8 +34,11 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -54,18 +58,19 @@ import java.util.Map;
 public class AdminMetricsRestController {
 
     /** Response key carrying the operation status. */
-    public static final String RESPONSE_STATUS = "status";
+    public static final String RESPONSE_STATUS = AdminOperationsFacade.RESPONSE_STATUS;
 
     /** Response key carrying the human-readable message. */
-    public static final String RESPONSE_MESSAGE = "message";
+    public static final String RESPONSE_MESSAGE = AdminOperationsFacade.RESPONSE_MESSAGE;
 
     /** Confirmation message returned after a reset. */
-    public static final String MESSAGE_METRICS_RESET = "Message processing metrics have been reset";
+    public static final String MESSAGE_METRICS_RESET = AdminOperationsFacade.MESSAGE_METRICS_RESET;
 
     private static final Logger LOG = LoggerFactory.getLogger(AdminMetricsRestController.class);
 
     private final MessageMetricsService metricsService;
     private final SecurityHardeningProperties hardeningProperties;
+    private SecurityAuditLogger audit;
 
     /**
      * Creates the controller.
@@ -77,6 +82,16 @@ public class AdminMetricsRestController {
                                       SecurityHardeningProperties hardeningProperties) {
         this.metricsService = metricsService;
         this.hardeningProperties = hardeningProperties;
+    }
+
+    /**
+     * Supplies the audit logger used by the shared facade.
+     *
+     * @param audit security audit logger
+     */
+    @Autowired(required = false)
+    public void setAudit(SecurityAuditLogger audit) {
+        this.audit = audit;
     }
 
     /**
@@ -121,15 +136,13 @@ public class AdminMetricsRestController {
     })
     @PostMapping(ApiPaths.ADMIN_METRICS_RESET)
     public ResponseEntity<Map<String, Object>> resetMetrics() {
-        if (!hardeningProperties.isAllowMetricsReset()) {
-            LOG.warn("admin_metrics_reset_rejected reason=disabled");
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        metricsService.resetMetrics();
-        LOG.info("admin_metrics_reset");
-        return ResponseEntity.ok(Map.of(
-                RESPONSE_STATUS, AppStatus.SUCCESS,
-                RESPONSE_MESSAGE, MESSAGE_METRICS_RESET
-        ));
+        return AdminOperationsFacade.resetMetrics(metricsService, hardeningProperties, audit, username())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.FORBIDDEN).build());
+    }
+
+    private String username() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication == null ? "unknown" : authentication.getName();
     }
 }

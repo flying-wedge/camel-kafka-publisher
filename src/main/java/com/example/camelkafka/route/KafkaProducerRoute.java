@@ -17,24 +17,23 @@
 
 package com.example.camelkafka.route;
 
+import com.example.camelkafka.api.CorrelationIds;
+import com.example.camelkafka.api.EventHeaders;
 import com.example.camelkafka.config.DeadLetterProperties;
 import com.example.camelkafka.config.KafkaCamelConfig;
 import com.example.camelkafka.config.PublishingProperties;
 import com.example.camelkafka.service.DeadLetterService;
 import com.example.camelkafka.service.MessageMetricsService;
+import com.example.camelkafka.service.PublishMetricsRecorder;
+import com.example.camelkafka.service.TopicValidator;
 import org.apache.camel.Exchange;
 import org.apache.camel.LoggingLevel;
 import org.apache.camel.builder.RouteBuilder;
 import org.apache.camel.component.kafka.KafkaConstants;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Defines the event-publishing route, its metrics interceptors and the
@@ -67,34 +66,32 @@ public class KafkaProducerRoute extends RouteBuilder {
     public static final String ENDPOINT_ID_KAFKA_PRODUCER = "kafka-producer-endpoint";
 
     /** Header carrying the correlation identifier. */
-    public static final String HEADER_CORRELATION_ID = "X-Correlation-ID";
+    public static final String HEADER_CORRELATION_ID = EventHeaders.CORRELATION_ID;
 
     /** Header carrying the business event type. */
-    public static final String HEADER_EVENT_TYPE = "X-Event-Type";
+    public static final String HEADER_EVENT_TYPE = EventHeaders.EVENT_TYPE;
 
     /** Header carrying the payload size in UTF-8 bytes. */
-    public static final String HEADER_PAYLOAD_SIZE = "X-Payload-Size";
+    public static final String HEADER_PAYLOAD_SIZE = EventHeaders.PAYLOAD_SIZE;
 
     /** Exchange property storing the publication start time. */
-    public static final String PROPERTY_START_TIME = "PublishStartTime";
+    public static final String PROPERTY_START_TIME = EventHeaders.PROPERTY_START_TIME;
 
     /** Header carrying the original topic on a failure. */
-    public static final String HEADER_ORIGINAL_TOPIC = "X-Original-Topic";
+    public static final String HEADER_ORIGINAL_TOPIC = EventHeaders.ORIGINAL_TOPIC;
 
     /** Header carrying the failure reason on a DLQ exchange. */
-    public static final String HEADER_FAILURE_REASON = "X-Failure-Reason";
+    public static final String HEADER_FAILURE_REASON = EventHeaders.FAILURE_REASON;
 
     /** Header carrying the failure timestamp on a DLQ exchange. */
-    public static final String HEADER_FAILURE_TIMESTAMP = "X-Failure-Timestamp";
-
-    private static final Logger LOG = LoggerFactory.getLogger(KafkaProducerRoute.class);
+    public static final String HEADER_FAILURE_TIMESTAMP = EventHeaders.FAILURE_TIMESTAMP;
 
     private final KafkaCamelConfig kafkaCamelConfig;
-    private final MessageMetricsService metricsService;
     private final PublishingProperties publishingProperties;
     private final DeadLetterProperties deadLetterProperties;
     private final DeadLetterService deadLetterService;
-    private final Pattern allowedTopicPattern;
+    private final TopicValidator topicValidator;
+    private final PublishMetricsRecorder metricsRecorder;
 
     /**
      * Creates the route definitions.
@@ -110,11 +107,11 @@ public class KafkaProducerRoute extends RouteBuilder {
                               DeadLetterProperties deadLetterProperties,
                               DeadLetterService deadLetterService) {
         this.kafkaCamelConfig = kafkaCamelConfig;
-        this.metricsService = metricsService;
         this.publishingProperties = publishingProperties;
         this.deadLetterProperties = deadLetterProperties;
         this.deadLetterService = deadLetterService;
-        this.allowedTopicPattern = Pattern.compile(publishingProperties.getAllowedTopicPattern());
+        this.topicValidator = new TopicValidator(publishingProperties);
+        this.metricsRecorder = new PublishMetricsRecorder(metricsService);
     }
 
     /**
@@ -129,28 +126,7 @@ public class KafkaProducerRoute extends RouteBuilder {
                 .redeliveryDelay(publishingProperties.getRedeliveryDelayMs())
                 .backOffMultiplier(publishingProperties.getRedeliveryBackoffMultiplier())
                 .handled(false)
-                .process(exchange -> {
-                    long startTime = Objects.requireNonNullElse(
-                            exchange.getProperty(PROPERTY_START_TIME, Long.class), System.currentTimeMillis());
-                    long duration = System.currentTimeMillis() - startTime;
-                    String correlationId = exchange.getIn().getHeader(HEADER_CORRELATION_ID, String.class);
-                    String eventType = exchange.getIn().getHeader(HEADER_EVENT_TYPE, String.class);
-                    String topic = exchange.getIn().getHeader(KafkaConstants.TOPIC, String.class);
-                    String key = exchange.getIn().getHeader(KafkaConstants.KEY, String.class);
-                    int payloadSize = Objects.requireNonNullElse(
-                            exchange.getIn().getHeader(HEADER_PAYLOAD_SIZE, Integer.class), 0);
-
-                    Exception cause = exchange.getProperty(Exchange.EXCEPTION_CAUGHT, Exception.class);
-                    String errorMsg = Optional.ofNullable(cause).map(Throwable::getMessage)
-                            .orElse("Unknown Kafka publication error");
-
-                    metricsService.recordFailure(correlationId, eventType, topic, key, duration, errorMsg, payloadSize);
-                    exchange.getIn().setHeader(HEADER_ORIGINAL_TOPIC, topic);
-                    exchange.getIn().setHeader(HEADER_FAILURE_REASON, errorMsg);
-                    exchange.getIn().setHeader(HEADER_FAILURE_TIMESTAMP, System.currentTimeMillis());
-                    LOG.error("kafka_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
-                            eventType, topic, correlationId, duration, errorMsg);
-                })
+                .process(metricsRecorder::recordFailure)
                 // Send a copy so the DLQ route's own error handling cannot clear
                 // the original caller-visible exception.
                 .process(exchange -> deadLetterService.sendToDlq(exchange));
@@ -177,20 +153,15 @@ public class KafkaProducerRoute extends RouteBuilder {
                 .routeId(ROUTE_ID_PUBLISH)
                 .process(exchange -> exchange.setProperty(PROPERTY_START_TIME, System.currentTimeMillis()))
                 .process(exchange -> {
-                    String correlationId = exchange.getIn().getHeader(HEADER_CORRELATION_ID, String.class);
-                    if (correlationId == null || correlationId.isBlank()) {
-                        correlationId = UUID.randomUUID().toString();
-                        exchange.getIn().setHeader(HEADER_CORRELATION_ID, correlationId);
-                    }
+                    String correlationId = CorrelationIds.resolve(
+                            exchange.getIn().getHeader(HEADER_CORRELATION_ID, String.class));
+                    exchange.getIn().setHeader(HEADER_CORRELATION_ID, correlationId);
 
-                    String topic = exchange.getIn().getHeader(KafkaConstants.TOPIC, String.class);
-                    if (topic == null || topic.isBlank()) {
-                        topic = kafkaCamelConfig.getDefaultTopic();
-                        exchange.getIn().setHeader(KafkaConstants.TOPIC, topic);
-                    }
-                    if (topic == null || !allowedTopicPattern.matcher(topic).matches()) {
-                        throw new IllegalArgumentException("Topic is not permitted by the configured allowlist");
-                    }
+                    String topic = topicValidator.resolve(
+                            exchange.getIn().getHeader(KafkaConstants.TOPIC, String.class),
+                            kafkaCamelConfig::getDefaultTopic);
+                    topicValidator.requireValid(topic);
+                    exchange.getIn().setHeader(KafkaConstants.TOPIC, topic);
                     exchange.getIn().setHeader(KafkaConstants.OVERRIDE_TOPIC, topic);
                 })
                 .log(LoggingLevel.DEBUG,
@@ -217,19 +188,7 @@ public class KafkaProducerRoute extends RouteBuilder {
                 // OVERRIDE_TOPIC header and is never part of the endpoint URI.
                 .to("kafka:{{app.kafka.default-topic}}?brokers={{camel.component.kafka.brokers}}")
                 .id(ENDPOINT_ID_KAFKA_PRODUCER)
-                .process(exchange -> {
-                    long startTime = Objects.requireNonNullElse(
-                            exchange.getProperty(PROPERTY_START_TIME, Long.class), System.currentTimeMillis());
-                    long duration = System.currentTimeMillis() - startTime;
-                    String correlationId = exchange.getIn().getHeader(HEADER_CORRELATION_ID, String.class);
-                    String eventType = exchange.getIn().getHeader(HEADER_EVENT_TYPE, String.class);
-                    String topic = exchange.getIn().getHeader(KafkaConstants.TOPIC, String.class);
-                    String key = exchange.getIn().getHeader(KafkaConstants.KEY, String.class);
-                    int payloadSize = Objects.requireNonNullElse(
-                            exchange.getIn().getHeader(HEADER_PAYLOAD_SIZE, Integer.class), 0);
-
-                    metricsService.recordSuccess(correlationId, eventType, topic, key, duration, payloadSize);
-                })
+                .process(metricsRecorder::recordSuccess)
                 .log(LoggingLevel.DEBUG, "Successfully published event [CID: ${header.X-Correlation-ID}]");
     }
 }

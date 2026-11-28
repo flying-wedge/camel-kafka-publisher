@@ -17,6 +17,8 @@
 
 package com.example.camelkafka.service;
 
+import com.example.camelkafka.api.CorrelationIds;
+import com.example.camelkafka.api.EventHeaders;
 import com.example.camelkafka.api.MdcKeys;
 import com.example.camelkafka.config.KafkaCamelConfig;
 import com.example.camelkafka.config.PublishingProperties;
@@ -38,7 +40,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Publishes events into the Camel route and translates the outcome into API
@@ -56,7 +57,7 @@ import java.util.regex.Pattern;
 public class EventPublisherService {
 
     /** Prefix applied to request metadata that is promoted to Camel headers. */
-    public static final String META_HEADER_PREFIX = "X-Meta-";
+    public static final String META_HEADER_PREFIX = EventHeaders.META_HEADER_PREFIX;
 
     /** Default logical source when a request does not provide one. */
     public static final String DEFAULT_SOURCE = "camel-producer-service";
@@ -85,7 +86,7 @@ public class EventPublisherService {
     private final PublishingGuard publishingGuard;
     private final PublishBulkhead bulkhead;
     private final IdempotencyStore idempotencyStore;
-    private final Pattern allowedTopicPattern;
+    private final TopicValidator topicValidator;
 
     /**
      * Creates the publishing service.
@@ -106,7 +107,7 @@ public class EventPublisherService {
         this.publishingGuard = publishingGuard;
         this.bulkhead = bulkhead;
         this.idempotencyStore = idempotencyStore;
-        this.allowedTopicPattern = Pattern.compile(publishingProperties.getAllowedTopicPattern());
+        this.topicValidator = new TopicValidator(publishingProperties);
     }
 
     /**
@@ -121,16 +122,16 @@ public class EventPublisherService {
             return PublishResponse.failure(UUID.randomUUID().toString(), null, null,
                     PublishErrorCode.INVALID_REQUEST, "Request must not be null", 0L);
         }
-        String correlationId = resolveCorrelationId();
-        String targetTopic = resolveTopic(request);
+        String correlationId = CorrelationIds.resolve(MDC.get(MdcKeys.CORRELATION_ID));
+        String targetTopic = topicValidator.resolve(request.getTopic(), kafkaCamelConfig::getDefaultTopic);
 
-        if (!allowedTopicPattern.matcher(targetTopic).matches()) {
+        if (!topicValidator.isValid(targetTopic)) {
             long duration = System.currentTimeMillis() - startTime;
             LOG.debug("event_publish_rejected reason=topic_not_allowed eventType={} correlationId={}",
                     request.getEventType(), correlationId);
             return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
                     PublishErrorCode.TOPIC_NOT_ALLOWED,
-                    "Topic is not permitted by the configured allowlist", duration);
+                    TopicValidator.MESSAGE_TOPIC_NOT_ALLOWED, duration);
         }
 
         if (!bulkhead.tryAcquire()) {
@@ -147,30 +148,36 @@ public class EventPublisherService {
         }
 
         String idempotencyKey = request.getIdempotencyKey();
-        IdempotencyStore.Claim claim = idempotencyStore.claim(idempotencyKey);
-        if (claim == IdempotencyStore.Claim.DUPLICATE) {
-            bulkhead.release();
-            LOG.info("event_publish_duplicate_suppressed eventType={} correlationId={}",
-                    request.getEventType(), correlationId);
-            return PublishResponse.duplicate(correlationId, targetTopic, request.getEventType(),
-                    System.currentTimeMillis() - startTime);
-        }
-        if (claim == IdempotencyStore.Claim.IN_PROGRESS) {
-            bulkhead.release();
-            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
-                    PublishErrorCode.IDEMPOTENCY_IN_PROGRESS,
-                    "An event with this idempotency key is already being published",
-                    System.currentTimeMillis() - startTime);
-        }
-
         String previousCorrelationId = MDC.get(MdcKeys.CORRELATION_ID);
         String previousEventType = MDC.get(MdcKeys.EVENT_TYPE);
         String previousTopic = MDC.get(MdcKeys.TOPIC);
-        MDC.put(MdcKeys.CORRELATION_ID, correlationId);
-        MDC.put(MdcKeys.EVENT_TYPE, request.getEventType());
-        MDC.put(MdcKeys.TOPIC, targetTopic);
+        boolean probeResolved = false;
+        boolean claimAcquired = false;
+        boolean mdcUpdated = false;
 
+        // Everything after permit acquisition is inside this try/finally: on any
+        // exit path the permit is released and an admitted probe is resolved.
         try {
+            IdempotencyStore.Claim claim = idempotencyStore.claim(idempotencyKey);
+            if (claim == IdempotencyStore.Claim.DUPLICATE) {
+                LOG.info("event_publish_duplicate_suppressed eventType={} correlationId={}",
+                        request.getEventType(), correlationId);
+                return PublishResponse.duplicate(correlationId, targetTopic, request.getEventType(),
+                        System.currentTimeMillis() - startTime);
+            }
+            if (claim == IdempotencyStore.Claim.IN_PROGRESS) {
+                return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                        PublishErrorCode.IDEMPOTENCY_IN_PROGRESS,
+                        "An event with this idempotency key is already being published",
+                        System.currentTimeMillis() - startTime);
+            }
+            claimAcquired = true;
+
+            MDC.put(MdcKeys.CORRELATION_ID, correlationId);
+            MDC.put(MdcKeys.EVENT_TYPE, request.getEventType());
+            MDC.put(MdcKeys.TOPIC, targetTopic);
+            mdcUpdated = true;
+
             EventMessage eventMessage = new EventMessage(
                     request.getEventType(),
                     request.getSource() != null ? request.getSource() : DEFAULT_SOURCE,
@@ -190,25 +197,38 @@ public class EventPublisherService {
 
             idempotencyStore.complete(idempotencyKey);
             publishingGuard.recordSuccess();
+            probeResolved = true;
             long duration = System.currentTimeMillis() - startTime;
             LOG.info("event_publish_completed eventType={} topic={} correlationId={} durationMs={}",
                     request.getEventType(), targetTopic, correlationId, duration);
             return PublishResponse.success(correlationId, targetTopic, request.getEventType(), duration);
 
         } catch (RuntimeException ex) {
-            idempotencyStore.release(idempotencyKey);
-            publishingGuard.recordFailure();
             long duration = System.currentTimeMillis() - startTime;
             String cause = ex instanceof CamelExecutionException && ex.getCause() != null
                     ? ex.getCause().getMessage() : ex.getMessage();
-            LOG.error("event_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
-                    request.getEventType(), targetTopic, correlationId, duration, cause, ex);
+            if (claimAcquired) {
+                idempotencyStore.release(idempotencyKey);
+                publishingGuard.recordFailure();
+                probeResolved = true;
+                LOG.error("event_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
+                        request.getEventType(), targetTopic, correlationId, duration, cause, ex);
+            } else {
+                LOG.error("event_publish_setup_failed eventType={} topic={} correlationId={} "
+                                + "durationMs={} reason={}",
+                        request.getEventType(), targetTopic, correlationId, duration, cause, ex);
+            }
             return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
                     PublishErrorCode.DELIVERY_FAILED, MESSAGE_DELIVERY_FAILED, duration);
         } finally {
-            restoreMdc(MdcKeys.CORRELATION_ID, previousCorrelationId);
-            restoreMdc(MdcKeys.EVENT_TYPE, previousEventType);
-            restoreMdc(MdcKeys.TOPIC, previousTopic);
+            if (mdcUpdated) {
+                restoreMdc(MdcKeys.CORRELATION_ID, previousCorrelationId);
+                restoreMdc(MdcKeys.EVENT_TYPE, previousEventType);
+                restoreMdc(MdcKeys.TOPIC, previousTopic);
+            }
+            if (!probeResolved) {
+                publishingGuard.completeProbe();
+            }
             bulkhead.release();
         }
     }
@@ -251,23 +271,6 @@ public class EventPublisherService {
         return responses;
     }
 
-    private String resolveTopic(PublishRequest request) {
-        String targetTopic = request.getTopic() != null && !request.getTopic().isBlank()
-                ? request.getTopic()
-                : kafkaCamelConfig.getDefaultTopic();
-        return targetTopic == null ? "" : targetTopic;
-    }
-
-    private String resolveCorrelationId() {
-        String previous = MDC.get(MdcKeys.CORRELATION_ID);
-        if (previous != null
-                && com.example.camelkafka.observability.CorrelationIdFilter.ALLOWED_CORRELATION_ID
-                        .matcher(previous).matches()) {
-            return previous;
-        }
-        return UUID.randomUUID().toString();
-    }
-
     private Map<String, Object> buildHeaders(PublishRequest request, String targetTopic, String correlationId) {
         Map<String, Object> headers = new HashMap<>();
         headers.put(KafkaConstants.TOPIC, targetTopic);
@@ -275,12 +278,9 @@ public class EventPublisherService {
         if (request.getKey() != null && !request.getKey().isBlank()) {
             headers.put(KafkaConstants.KEY, request.getKey());
         }
-        headers.put(KafkaProducerRoute.HEADER_CORRELATION_ID, correlationId);
-        headers.put(KafkaProducerRoute.HEADER_EVENT_TYPE, request.getEventType());
-
-        if (request.getMetadata() != null) {
-            request.getMetadata().forEach((key, value) -> headers.put(META_HEADER_PREFIX + key, value));
-        }
+        headers.put(EventHeaders.CORRELATION_ID, correlationId);
+        headers.put(EventHeaders.EVENT_TYPE, request.getEventType());
+        EventHeaders.applyMetadata(headers, request.getMetadata());
         return headers;
     }
 

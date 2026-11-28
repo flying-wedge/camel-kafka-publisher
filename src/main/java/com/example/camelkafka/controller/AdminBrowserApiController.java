@@ -18,7 +18,6 @@
 package com.example.camelkafka.controller;
 
 import com.example.camelkafka.api.ApiPaths;
-import com.example.camelkafka.api.MdcKeys;
 import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.model.DashboardMetrics;
 import com.example.camelkafka.model.PublishRequest;
@@ -26,13 +25,14 @@ import com.example.camelkafka.model.PublishResponse;
 import com.example.camelkafka.observability.ObservabilityService;
 import com.example.camelkafka.observability.ObservabilitySnapshot;
 import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.service.AdminOperationsFacade;
 import com.example.camelkafka.service.DeadLetterService;
 import com.example.camelkafka.service.EventPublisherService;
 import com.example.camelkafka.service.MessageMetricsService;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -45,6 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Session-authenticated endpoints used by the server-rendered dashboard.
@@ -59,7 +60,7 @@ import java.util.Map;
 public class AdminBrowserApiController {
 
     /** Response key carrying a human-readable message. */
-    public static final String RESPONSE_MESSAGE = "message";
+    public static final String RESPONSE_MESSAGE = AdminOperationsFacade.RESPONSE_MESSAGE;
 
     /** Maximum number of fallback entries returned by the inspection endpoint. */
     public static final int DEFAULT_DLQ_LIMIT = 100;
@@ -72,9 +73,10 @@ public class AdminBrowserApiController {
     private final SecurityHardeningProperties hardeningProperties;
     private final DeadLetterService deadLetterService;
     private final SecurityAuditLogger audit;
+    private final PublishErrorHttpMapper errorMapper;
 
     /**
-     * Creates the browser API controller.
+     * Creates the browser API controller without a Spring-managed error mapper.
      *
      * @param metricsService message metrics
      * @param observabilityService runtime snapshot provider
@@ -89,12 +91,36 @@ public class AdminBrowserApiController {
                                      SecurityHardeningProperties hardeningProperties,
                                      DeadLetterService deadLetterService,
                                      SecurityAuditLogger audit) {
+        this(metricsService, observabilityService, publisherService, hardeningProperties,
+                deadLetterService, audit, null);
+    }
+
+    /**
+     * Creates the browser API controller with the shared error mapper.
+     *
+     * @param metricsService message metrics
+     * @param observabilityService runtime snapshot provider
+     * @param publisherService event publisher
+     * @param hardeningProperties reset switch
+     * @param deadLetterService DLQ inspection and replay
+     * @param audit audit logger
+     * @param errorMapper shared code-to-status mapper
+     */
+    @Autowired
+    public AdminBrowserApiController(MessageMetricsService metricsService,
+                                     ObservabilityService observabilityService,
+                                     EventPublisherService publisherService,
+                                     SecurityHardeningProperties hardeningProperties,
+                                     DeadLetterService deadLetterService,
+                                     SecurityAuditLogger audit,
+                                     PublishErrorHttpMapper errorMapper) {
         this.metricsService = metricsService;
         this.observabilityService = observabilityService;
         this.publisherService = publisherService;
         this.hardeningProperties = hardeningProperties;
         this.deadLetterService = deadLetterService;
         this.audit = audit;
+        this.errorMapper = errorMapper == null ? new PublishErrorHttpMapper(null) : errorMapper;
     }
 
     /**
@@ -126,9 +152,7 @@ public class AdminBrowserApiController {
     @PostMapping(ApiPaths.BROWSER_PUBLISH)
     public ResponseEntity<PublishResponse> publish(@Valid @RequestBody PublishRequest request) {
         PublishResponse response = publisherService.publishEvent(request);
-        return "SUCCESS".equals(response.getStatus())
-                ? ResponseEntity.ok(response)
-                : ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(response);
+        return errorMapper.single(response);
     }
 
     /**
@@ -140,14 +164,10 @@ public class AdminBrowserApiController {
     @PostMapping(ApiPaths.BROWSER_METRICS_RESET)
     public ResponseEntity<Map<String, Object>> resetMetrics(Authentication authentication) {
         String username = authentication == null ? "unknown" : authentication.getName();
-        if (!hardeningProperties.isAllowMetricsReset()) {
-            audit.adminAction("metrics_reset", username, correlationId(), "denied");
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        metricsService.resetMetrics();
-        audit.adminAction("metrics_reset", username, correlationId(), "success");
-        return ResponseEntity.ok(Map.of("status", "SUCCESS",
-                RESPONSE_MESSAGE, "Message processing metrics have been reset"));
+        Optional<Map<String, Object>> result =
+                AdminOperationsFacade.resetMetrics(metricsService, hardeningProperties, audit, username);
+        return result.map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.FORBIDDEN).build());
     }
 
     /**
@@ -159,7 +179,8 @@ public class AdminBrowserApiController {
     @GetMapping(ApiPaths.BROWSER_DLQ)
     public ResponseEntity<List<DeadLetterService.DlqEntry>> listDeadLetters(
             @RequestParam(name = "limit", defaultValue = "" + DEFAULT_DLQ_LIMIT) int limit) {
-        return ResponseEntity.ok(deadLetterService.list(limit));
+        return ResponseEntity.ok(AdminOperationsFacade.listDeadLetters(
+                deadLetterService, limit, DEFAULT_DLQ_LIMIT));
     }
 
     /**
@@ -173,15 +194,10 @@ public class AdminBrowserApiController {
     public ResponseEntity<Map<String, Object>> replayDeadLetters(
             @RequestParam(name = "limit", defaultValue = "" + DEFAULT_DLQ_LIMIT) int limit,
             Authentication authentication) {
-        int replayed = deadLetterService.replay(limit);
         String username = authentication == null ? "unknown" : authentication.getName();
-        audit.adminAction("dlq_replay", username, correlationId(), "replayed=" + replayed);
-        LOG.info("dlq_replay_requested by={} replayed={}", username, replayed);
-        return ResponseEntity.ok(Map.of("status", "SUCCESS", "replayed", replayed));
-    }
-
-    private String correlationId() {
-        String correlationId = MDC.get(MdcKeys.CORRELATION_ID);
-        return correlationId == null ? "unknown" : correlationId;
+        Map<String, Object> result = AdminOperationsFacade.replayDeadLetters(
+                deadLetterService, audit, limit, DEFAULT_DLQ_LIMIT, username);
+        LOG.info("dlq_replay_requested by={} result={}", username, result.get("replayed"));
+        return ResponseEntity.ok(result);
     }
 }

@@ -28,23 +28,36 @@ import org.apache.camel.component.kafka.KafkaConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Stream;
 
 /**
  * Durable fallback for dead-letter deliveries.
@@ -53,6 +66,12 @@ import java.util.Map;
  * unavailable (typically because the broker is down at the same time), the
  * exchange is appended to an hourly append-only file instead of being dropped.
  * Files can be inspected and replayed through the admin API.</p>
+ *
+ * <p>All reads and writes share one lock, inspection/replay stream lines rather
+ * than loading whole files, and malformed lines are skipped. Payloads are
+ * stored as base64 for safe transport encoding (base64 is <em>not</em>
+ * encryption); admin inspection applies a configurable redaction/truncation
+ * policy while replay continues to use the original stored payload.</p>
  */
 @Service
 public class DeadLetterService {
@@ -70,15 +89,26 @@ public class DeadLetterService {
             DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
     private static final String FIELD_SEPARATOR = "\t";
     private static final int MAX_REPLAY = 1000;
+    private static final int DEFAULT_MAX_PAYLOAD_CHARS = 512;
+    private static final int DEFAULT_RETENTION_DAYS = 7;
+    private static final String DEFAULT_PAYLOAD_EXPOSURE = "truncate";
+    private static final String REDACTED_BODY = "[REDACTED]";
 
     private final DeadLetterProperties properties;
     private final ProducerTemplate producerTemplate;
     private final Counter fallbackCounter;
     private final Counter lostCounter;
     private final Object fileLock = new Object();
+    private final PayloadExposure payloadExposure;
+    private final int maxPayloadChars;
+    private final int retentionDays;
 
     /**
-     * Creates the fallback service.
+     * Creates the fallback service with the secure default exposure policy.
+     *
+     * <p>Outside Spring, the same settings can be supplied as system properties
+     * named {@code app.dlq.payload-exposure}, {@code app.dlq.max-payload-chars}
+     * and {@code app.dlq.retention-days}.</p>
      *
      * @param properties fallback settings
      * @param producerTemplate producer used for replay
@@ -86,6 +116,28 @@ public class DeadLetterService {
      */
     public DeadLetterService(DeadLetterProperties properties, ProducerTemplate producerTemplate,
                              MeterRegistry meterRegistry) {
+        this(properties, producerTemplate, meterRegistry,
+                System.getProperty("app.dlq.payload-exposure", DEFAULT_PAYLOAD_EXPOSURE),
+                Integer.getInteger("app.dlq.max-payload-chars", DEFAULT_MAX_PAYLOAD_CHARS),
+                Integer.getInteger("app.dlq.retention-days", DEFAULT_RETENTION_DAYS));
+    }
+
+    /**
+     * Creates the fallback service with externalized exposure and retention settings.
+     *
+     * @param properties fallback settings
+     * @param producerTemplate producer used for replay
+     * @param meterRegistry registry for DLQ counters
+     * @param exposure payload exposure policy ({@code full}, {@code truncate} or {@code redact})
+     * @param maxPayloadChars maximum payload characters returned by inspection
+     * @param retentionDays number of days of fallback files retained
+     */
+    @Autowired
+    public DeadLetterService(DeadLetterProperties properties, ProducerTemplate producerTemplate,
+                             MeterRegistry meterRegistry,
+                             @Value("${app.dlq.payload-exposure:truncate}") String exposure,
+                             @Value("${app.dlq.max-payload-chars:512}") int maxPayloadChars,
+                             @Value("${app.dlq.retention-days:7}") int retentionDays) {
         this.properties = properties;
         this.producerTemplate = producerTemplate;
         this.fallbackCounter = Counter.builder(METRIC_DLQ_FALLBACK)
@@ -94,6 +146,9 @@ public class DeadLetterService {
         this.lostCounter = Counter.builder(METRIC_DLQ_LOST)
                 .description("Dead-letter exchanges that could not be persisted")
                 .register(meterRegistry);
+        this.payloadExposure = parseExposure(exposure);
+        this.maxPayloadChars = Math.max(1, maxPayloadChars);
+        this.retentionDays = Math.max(1, retentionDays);
     }
 
     /**
@@ -154,26 +209,40 @@ public class DeadLetterService {
     /**
      * Lists retained fallback entries, newest first.
      *
+     * <p>Lines are streamed and only the bounded result set is kept in memory.
+     * Returned payloads are redacted or truncated according to the configured
+     * exposure policy.</p>
+     *
      * @param limit maximum entries to return
      * @return parsed entries
      */
     public List<DlqEntry> list(int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_REPLAY));
         List<DlqEntry> entries = new ArrayList<>();
-        for (Path file : fallbackFiles()) {
-            try {
-                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-                for (int index = lines.size() - 1; index >= 0 && entries.size() < capped; index--) {
-                    DlqEntry entry = parse(lines.get(index), file);
-                    if (entry != null) {
-                        entries.add(entry);
+        synchronized (fileLock) {
+            for (Path file : fallbackFiles()) {
+                Deque<DlqEntry> tail = new ArrayDeque<>(Math.min(capped, 64));
+                try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
+                    Iterator<String> iterator = lines.iterator();
+                    while (iterator.hasNext()) {
+                        DlqEntry entry = parse(iterator.next(), file);
+                        if (entry != null) {
+                            tail.addLast(entry);
+                            if (tail.size() > capped) {
+                                tail.removeFirst();
+                            }
+                        }
                     }
+                } catch (IOException | UncheckedIOException ex) {
+                    LOG.warn("dlq_list_failed file={} reason={}", file, ex.getMessage());
                 }
-            } catch (IOException ex) {
-                LOG.warn("dlq_list_failed file={} reason={}", file, ex.getMessage());
-            }
-            if (entries.size() >= capped) {
-                break;
+                Iterator<DlqEntry> newestFirst = tail.descendingIterator();
+                while (newestFirst.hasNext() && entries.size() < capped) {
+                    entries.add(expose(newestFirst.next()));
+                }
+                if (entries.size() >= capped) {
+                    break;
+                }
             }
         }
         return entries;
@@ -182,42 +251,83 @@ public class DeadLetterService {
     /**
      * Replays retained fallback entries through the normal publishing route.
      *
+     * <p>Reading, publishing and rewriting a file happen under the same lock as
+     * writes, so a concurrent append cannot be lost. Replay streams the file
+     * into a temporary file and only replaces the original after a complete
+     * pass.</p>
+     *
      * @param limit maximum entries to replay
      * @return number of entries replayed
      */
     public int replay(int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_REPLAY));
         int replayed = 0;
-        for (Path file : fallbackFiles()) {
-            List<String> lines = new ArrayList<>();
-            try {
-                lines.addAll(Files.readAllLines(file, StandardCharsets.UTF_8));
-            } catch (IOException ex) {
-                LOG.warn("dlq_replay_read_failed file={} reason={}", file, ex.getMessage());
-                continue;
-            }
-            List<String> remaining = new ArrayList<>();
-            for (String line : lines) {
+        synchronized (fileLock) {
+            for (Path file : fallbackFiles()) {
+                replayed += replayFile(file, capped - replayed);
                 if (replayed >= capped) {
-                    remaining.add(line);
-                    continue;
-                }
-                DlqEntry entry = parse(line, file);
-                if (entry == null) {
-                    continue;
-                }
-                try {
-                    publish(entry);
-                    replayed++;
-                } catch (RuntimeException ex) {
-                    LOG.warn("dlq_replay_failed correlationId={} reason={}",
-                            entry.getCorrelationId(), ex.getMessage());
-                    remaining.add(line);
+                    break;
                 }
             }
-            rewrite(file, remaining);
         }
         LOG.info("dlq_replay_completed replayed={}", replayed);
+        return replayed;
+    }
+
+    private int replayFile(Path file, int remainingCapacity) {
+        if (remainingCapacity <= 0) {
+            return 0;
+        }
+        int replayed = 0;
+        Path parent = file.getParent();
+        if (parent == null) {
+            LOG.warn("dlq_replay_rewrite_failed file={} reason=no-parent", file);
+            return 0;
+        }
+        Path temporary = null;
+        boolean temporaryPromoted = false;
+        try {
+            temporary = Files.createTempFile(parent, "dlq-replay-", ".tmp");
+            boolean retainedAny = false;
+            try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8);
+                 BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8,
+                         StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                Iterator<String> iterator = lines.iterator();
+                while (iterator.hasNext()) {
+                    String line = iterator.next();
+                    DlqEntry entry = replayed < remainingCapacity ? parse(line, file) : null;
+                    if (entry != null) {
+                        try {
+                            publish(entry);
+                            replayed++;
+                            continue;
+                        } catch (RuntimeException ex) {
+                            LOG.warn("dlq_replay_failed correlationId={} reason={}",
+                                    entry.getCorrelationId(), ex.getMessage());
+                        }
+                    }
+                    writer.write(line);
+                    writer.newLine();
+                    retainedAny = true;
+                }
+            }
+            if (retainedAny) {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                temporaryPromoted = true;
+            } else {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException | UncheckedIOException ex) {
+            LOG.warn("dlq_replay_rewrite_failed file={} reason={}", file, ex.getMessage());
+        } finally {
+            if (!temporaryPromoted && temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ex) {
+                    LOG.warn("dlq_replay_temp_cleanup_failed file={} reason={}", temporary, ex.getMessage());
+                }
+            }
+        }
         return replayed;
     }
 
@@ -234,19 +344,6 @@ public class DeadLetterService {
             headers.put(KafkaProducerRoute.HEADER_EVENT_TYPE, entry.getEventType());
         }
         producerTemplate.sendBodyAndHeaders(KafkaProducerRoute.DIRECT_PUBLISH_URI, entry.getBody(), headers);
-    }
-
-    private void rewrite(Path file, List<String> remaining) {
-        try {
-            if (remaining.isEmpty()) {
-                Files.deleteIfExists(file);
-            } else {
-                Files.write(file, remaining, StandardCharsets.UTF_8,
-                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-            }
-        } catch (IOException ex) {
-            LOG.warn("dlq_replay_rewrite_failed file={} reason={}", file, ex.getMessage());
-        }
     }
 
     private String serialize(Exchange exchange, Throwable cause) {
@@ -271,14 +368,37 @@ public class DeadLetterService {
         if (fields.length < 6) {
             return null;
         }
+        long timestamp;
+        try {
+            timestamp = Long.parseLong(fields[0]);
+        } catch (NumberFormatException ex) {
+            LOG.warn("dlq_malformed_line file={} reason=timestamp", fileName(file));
+            return null;
+        }
         String body;
         try {
             body = new String(Base64.getDecoder().decode(fields[5]), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException ex) {
+            LOG.warn("dlq_malformed_line file={} reason=payload", fileName(file));
             return null;
         }
-        return new DlqEntry(fileName(file), Long.parseLong(fields[0]),
+        return new DlqEntry(fileName(file), timestamp,
                 fields[1], fields[2], fields[3], fields[4], body);
+    }
+
+    private DlqEntry expose(DlqEntry entry) {
+        String body = entry.getBody();
+        String exposed = switch (payloadExposure) {
+            case FULL -> body;
+            case REDACT -> REDACTED_BODY;
+            case TRUNCATE -> body.length() > maxPayloadChars
+                    ? body.substring(0, maxPayloadChars) + "... [truncated]" : body;
+        };
+        if (exposed.equals(body)) {
+            return entry;
+        }
+        return new DlqEntry(entry.getFile(), entry.getTimestamp(), entry.getCorrelationId(),
+                entry.getTopic(), entry.getEventType(), entry.getReason(), exposed);
     }
 
     private List<Path> fallbackFiles() {
@@ -297,19 +417,42 @@ public class DeadLetterService {
     }
 
     private void prune(Path directory) throws IOException {
-        String today = DAY_FORMAT.format(Instant.now());
-        List<Path> todayFiles = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "dlq-" + today + "-*.jsonl")) {
-            stream.forEach(todayFiles::add);
+        Map<String, List<Path>> byDay = new TreeMap<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "dlq-*.jsonl")) {
+            for (Path path : stream) {
+                String name = fileName(path);
+                if (name.length() >= 12) {
+                    String day = name.substring(4, 12);
+                    byDay.computeIfAbsent(day, ignored -> new ArrayList<>()).add(path);
+                }
+            }
         }
-        if (todayFiles.size() <= properties.getMaxFilesPerDay()) {
-            return;
+        LocalDate cutoff = LocalDate.now(ZoneOffset.UTC).minusDays(retentionDays);
+        for (Map.Entry<String, List<Path>> dayFiles : byDay.entrySet()) {
+            LocalDate day;
+            try {
+                day = LocalDate.parse(dayFiles.getKey(), DAY_FORMAT);
+            } catch (DateTimeParseException ex) {
+                LOG.warn("dlq_prune_skipped_unknown_day day={}", dayFiles.getKey());
+                continue;
+            }
+            List<Path> files = dayFiles.getValue();
+            files.sort(Comparator.comparing(DeadLetterService::fileName));
+            int keep = day.isBefore(cutoff) ? 0 : properties.getMaxFilesPerDay();
+            for (int index = 0; index < files.size() - keep; index++) {
+                Files.deleteIfExists(files.get(index));
+                LOG.warn("dlq_fallback_pruned file={}", files.get(index));
+            }
         }
-        todayFiles.sort(Comparator.comparing(DeadLetterService::fileName));
-        int remove = todayFiles.size() - properties.getMaxFilesPerDay();
-        for (int index = 0; index < remove; index++) {
-            Files.deleteIfExists(todayFiles.get(index));
-            LOG.warn("dlq_fallback_pruned file={}", todayFiles.get(index));
+    }
+
+    private static PayloadExposure parseExposure(String value) {
+        try {
+            return PayloadExposure.valueOf(value == null ? DEFAULT_PAYLOAD_EXPOSURE
+                    : value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            LOG.warn("dlq_payload_exposure_invalid value={} fallback={}", value, DEFAULT_PAYLOAD_EXPOSURE);
+            return PayloadExposure.TRUNCATE;
         }
     }
 
@@ -331,6 +474,15 @@ public class DeadLetterService {
             return "";
         }
         return value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+    }
+
+    private enum PayloadExposure {
+        /** Return the full payload (only recommended with a trusted admin audience). */
+        FULL,
+        /** Return at most the configured number of payload characters. */
+        TRUNCATE,
+        /** Never return payload contents. */
+        REDACT
     }
 
     /**
@@ -423,7 +575,7 @@ public class DeadLetterService {
         }
 
         /**
-         * Returns the original payload.
+         * Returns the payload exposed by the configured redaction policy.
          *
          * @return payload text
          */

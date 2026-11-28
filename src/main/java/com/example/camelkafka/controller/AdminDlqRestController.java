@@ -20,8 +20,8 @@ package com.example.camelkafka.controller;
 import com.example.camelkafka.api.ApiPaths;
 import com.example.camelkafka.api.ApiSecurity;
 import com.example.camelkafka.api.ApiTags;
-import com.example.camelkafka.api.MdcKeys;
 import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.service.AdminOperationsFacade;
 import com.example.camelkafka.service.DeadLetterService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -29,7 +29,6 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -80,7 +79,8 @@ public class AdminDlqRestController {
     @GetMapping
     public ResponseEntity<List<DeadLetterService.DlqEntry>> list(
             @RequestParam(name = "limit", defaultValue = "" + DEFAULT_LIMIT) int limit) {
-        return ResponseEntity.ok(deadLetterService.list(limit));
+        return ResponseEntity.ok(AdminOperationsFacade.listDeadLetters(
+                deadLetterService, limit, DEFAULT_LIMIT));
     }
 
     /**
@@ -97,15 +97,10 @@ public class AdminDlqRestController {
     public ResponseEntity<Map<String, Object>> replay(
             @RequestParam(name = "limit", defaultValue = "" + DEFAULT_LIMIT) int limit,
             Authentication authentication) {
-        int replayed = deadLetterService.replay(limit);
         String username = authentication == null ? "unknown" : authentication.getName();
-        audit.adminAction("dlq_replay", username, correlationId(), "replayed=" + replayed);
-        LOG.info("dlq_replay_completed by={} replayed={}", username, replayed);
-        return ResponseEntity.ok(Map.of("status", "SUCCESS", "replayed", replayed));
-    }
-
-    private String correlationId() {
-        String correlationId = MDC.get(MdcKeys.CORRELATION_ID);
-        return correlationId == null ? "unknown" : correlationId;
+        Map<String, Object> result = AdminOperationsFacade.replayDeadLetters(
+                deadLetterService, audit, limit, DEFAULT_LIMIT, username);
+        LOG.info("dlq_replay_completed by={} replayed={}", username, result.get("replayed"));
+        return ResponseEntity.ok(result);
     }
 }
