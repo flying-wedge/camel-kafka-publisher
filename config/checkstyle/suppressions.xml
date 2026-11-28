@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!DOCTYPE suppressions PUBLIC
+        "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN"
+        "https://checkstyle.org/dtds/suppressions_1_2.dtd">
+<suppressions>
+    <!--
+      The Spring Boot entry point is annotated with @SpringBootApplication and
+      must keep a public constructor for the application context.
+    -->
+    <suppress checks="HideUtilityClassConstructor" files="CamelKafkaApplication.java"/>
+</suppressions>

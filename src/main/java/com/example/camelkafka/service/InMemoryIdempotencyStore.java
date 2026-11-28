@@ -1,0 +1,125 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.example.camelkafka.service;
+
+import com.example.camelkafka.config.IdempotencyProperties;
+import org.springframework.stereotype.Component;
+
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Process-local, bounded idempotency store.
+ *
+ * <p>Completed keys are retained for the configured TTL. The store is capped
+ * and evicts the least-recently-used key, so an attacker cannot grow it
+ * without bound. It is the safe default for a single instance; the interface
+ * allows a shared store to be plugged in for multi-replica deployments.</p>
+ */
+@Component
+public class InMemoryIdempotencyStore implements IdempotencyStore {
+
+    private final IdempotencyProperties properties;
+    private final Map<String, Entry> entries = new LinkedHashMap<>(256, 0.75f, true);
+
+    /**
+     * Creates the store.
+     *
+     * @param properties TTL and capacity
+     */
+    public InMemoryIdempotencyStore(IdempotencyProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public synchronized Claim claim(String key) {
+        if (!properties.isEnabled() || key == null || key.isBlank()) {
+            return Claim.ACQUIRED;
+        }
+        purgeExpired();
+        Entry existing = entries.get(key);
+        if (existing != null) {
+            return existing.completed ? Claim.DUPLICATE : Claim.IN_PROGRESS;
+        }
+        entries.put(key, new Entry(false, System.currentTimeMillis()));
+        evictIfNeeded();
+        return Claim.ACQUIRED;
+    }
+
+    @Override
+    public synchronized void complete(String key) {
+        if (!properties.isEnabled() || key == null || key.isBlank()) {
+            return;
+        }
+        entries.put(key, new Entry(true, System.currentTimeMillis()));
+        evictIfNeeded();
+    }
+
+    @Override
+    public synchronized void release(String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        Entry entry = entries.get(key);
+        if (entry != null && !entry.completed) {
+            entries.remove(key);
+        }
+    }
+
+    /**
+     * Returns the number of retained keys.
+     *
+     * @return entry count
+     */
+    public synchronized int size() {
+        return entries.size();
+    }
+
+    private void purgeExpired() {
+        long cutoff = System.currentTimeMillis() - properties.getTtlMs();
+        Iterator<Map.Entry<String, Entry>> iterator = entries.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<String, Entry> entry = iterator.next();
+            if (entry.getValue().createdAt < cutoff) {
+                iterator.remove();
+            } else {
+                break;
+            }
+        }
+    }
+
+    private void evictIfNeeded() {
+        Iterator<String> iterator = entries.keySet().iterator();
+        while (entries.size() > properties.getMaxEntries() && iterator.hasNext()) {
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private static final class Entry {
+
+        private final boolean completed;
+        private final long createdAt;
+
+        private Entry(boolean completed, long createdAt) {
+            this.completed = completed;
+            this.createdAt = createdAt;
+        }
+    }
+}

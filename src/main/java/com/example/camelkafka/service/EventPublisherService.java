@@ -1,9 +1,27 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.service;
 
 import com.example.camelkafka.api.MdcKeys;
 import com.example.camelkafka.config.KafkaCamelConfig;
 import com.example.camelkafka.config.PublishingProperties;
 import com.example.camelkafka.model.EventMessage;
+import com.example.camelkafka.model.PublishErrorCode;
 import com.example.camelkafka.model.PublishRequest;
 import com.example.camelkafka.model.PublishResponse;
 import com.example.camelkafka.route.KafkaProducerRoute;
@@ -27,9 +45,12 @@ import java.util.regex.Pattern;
  * responses.
  *
  * <p>Each publication receives a correlation identifier that is placed in the
- * SLF4J MDC and in the Camel exchange headers, so servlet, service and route
- * log lines can be joined. Delivery metrics are recorded by the Camel route
- * itself, after the Kafka producer has acknowledged the message.</p>
+ * SLF4J MDC and in the Camel exchange headers. Delivery is protected by a
+ * circuit breaker and a bounded bulkhead, so a broker outage fails requests
+ * fast instead of holding servlet threads for the delivery timeout. Batch
+ * requests share a wall-clock budget. Responses contain stable error codes and
+ * generic messages; exception details stay in logs keyed by the correlation
+ * identifier.</p>
  */
 @Service
 public class EventPublisherService {
@@ -40,10 +61,30 @@ public class EventPublisherService {
     /** Default logical source when a request does not provide one. */
     public static final String DEFAULT_SOURCE = "camel-producer-service";
 
+    /** Generic delivery failure message returned to clients. */
+    public static final String MESSAGE_DELIVERY_FAILED =
+            "Event delivery failed. Quote the correlationId when contacting support.";
+
+    /** Message returned while the circuit is open. */
+    public static final String MESSAGE_CIRCUIT_OPEN =
+            "Publishing is temporarily unavailable after repeated delivery failures. Retry later.";
+
+    /** Message returned when the bulkhead is saturated. */
+    public static final String MESSAGE_SERVER_BUSY =
+            "Publishing capacity is exhausted. Retry later.";
+
+    /** Message returned for a timed-out batch entry. */
+    public static final String MESSAGE_BATCH_TIMEOUT =
+            "Batch processing budget exhausted before this event was published.";
+
     private static final Logger LOG = LoggerFactory.getLogger(EventPublisherService.class);
 
     private final ProducerTemplate producerTemplate;
     private final KafkaCamelConfig kafkaCamelConfig;
+    private final PublishingProperties publishingProperties;
+    private final PublishingGuard publishingGuard;
+    private final PublishBulkhead bulkhead;
+    private final IdempotencyStore idempotencyStore;
     private final Pattern allowedTopicPattern;
 
     /**
@@ -51,12 +92,20 @@ public class EventPublisherService {
      *
      * @param producerTemplate Camel producer used to send exchanges
      * @param kafkaCamelConfig configuration providing the default topic
-     * @param publishingProperties externalized topic allowlist
+     * @param publishingProperties externalized topic allowlist and limits
+     * @param publishingGuard circuit breaker
+     * @param bulkhead bounded concurrency guard
+     * @param idempotencyStore deduplication store
      */
     public EventPublisherService(ProducerTemplate producerTemplate, KafkaCamelConfig kafkaCamelConfig,
-                                 PublishingProperties publishingProperties) {
+                                 PublishingProperties publishingProperties, PublishingGuard publishingGuard,
+                                 PublishBulkhead bulkhead, IdempotencyStore idempotencyStore) {
         this.producerTemplate = producerTemplate;
         this.kafkaCamelConfig = kafkaCamelConfig;
+        this.publishingProperties = publishingProperties;
+        this.publishingGuard = publishingGuard;
+        this.bulkhead = bulkhead;
+        this.idempotencyStore = idempotencyStore;
         this.allowedTopicPattern = Pattern.compile(publishingProperties.getAllowedTopicPattern());
     }
 
@@ -68,24 +117,55 @@ public class EventPublisherService {
      */
     public PublishResponse publishEvent(PublishRequest request) {
         long startTime = System.currentTimeMillis();
-        String previousCorrelationId = MDC.get(MdcKeys.CORRELATION_ID);
-        String previousEventType = MDC.get(MdcKeys.EVENT_TYPE);
-        String previousTopic = MDC.get(MdcKeys.TOPIC);
-        String correlationId = previousCorrelationId != null && !previousCorrelationId.isBlank()
-                ? previousCorrelationId
-                : UUID.randomUUID().toString();
-        String targetTopic = (request.getTopic() != null && !request.getTopic().isBlank())
-                ? request.getTopic()
-                : kafkaCamelConfig.getDefaultTopic();
+        if (request == null) {
+            return PublishResponse.failure(UUID.randomUUID().toString(), null, null,
+                    PublishErrorCode.INVALID_REQUEST, "Request must not be null", 0L);
+        }
+        String correlationId = resolveCorrelationId();
+        String targetTopic = resolveTopic(request);
 
         if (!allowedTopicPattern.matcher(targetTopic).matches()) {
             long duration = System.currentTimeMillis() - startTime;
-            LOG.warn("event_publish_rejected reason=topic_not_allowed eventType={} topic={} correlationId={}",
-                    request.getEventType(), targetTopic, correlationId);
+            LOG.debug("event_publish_rejected reason=topic_not_allowed eventType={} correlationId={}",
+                    request.getEventType(), correlationId);
             return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                    PublishErrorCode.TOPIC_NOT_ALLOWED,
                     "Topic is not permitted by the configured allowlist", duration);
         }
 
+        if (!bulkhead.tryAcquire()) {
+            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                    PublishErrorCode.SERVER_BUSY, MESSAGE_SERVER_BUSY,
+                    System.currentTimeMillis() - startTime);
+        }
+
+        if (!publishingGuard.allowRequest()) {
+            bulkhead.release();
+            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                    publishingGuard.openErrorCode(), MESSAGE_CIRCUIT_OPEN,
+                    System.currentTimeMillis() - startTime);
+        }
+
+        String idempotencyKey = request.getIdempotencyKey();
+        IdempotencyStore.Claim claim = idempotencyStore.claim(idempotencyKey);
+        if (claim == IdempotencyStore.Claim.DUPLICATE) {
+            bulkhead.release();
+            LOG.info("event_publish_duplicate_suppressed eventType={} correlationId={}",
+                    request.getEventType(), correlationId);
+            return PublishResponse.duplicate(correlationId, targetTopic, request.getEventType(),
+                    System.currentTimeMillis() - startTime);
+        }
+        if (claim == IdempotencyStore.Claim.IN_PROGRESS) {
+            bulkhead.release();
+            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                    PublishErrorCode.IDEMPOTENCY_IN_PROGRESS,
+                    "An event with this idempotency key is already being published",
+                    System.currentTimeMillis() - startTime);
+        }
+
+        String previousCorrelationId = MDC.get(MdcKeys.CORRELATION_ID);
+        String previousEventType = MDC.get(MdcKeys.EVENT_TYPE);
+        String previousTopic = MDC.get(MdcKeys.TOPIC);
         MDC.put(MdcKeys.CORRELATION_ID, correlationId);
         MDC.put(MdcKeys.EVENT_TYPE, request.getEventType());
         MDC.put(MdcKeys.TOPIC, targetTopic);
@@ -101,35 +181,46 @@ public class EventPublisherService {
 
             Map<String, Object> headers = buildHeaders(request, targetTopic, correlationId);
 
-            LOG.info("event_publish_started eventType={} topic={} partitionKey={} correlationId={} route={}",
-                    request.getEventType(), targetTopic, request.getKey(), correlationId,
-                    KafkaProducerRoute.DIRECT_PUBLISH_URI);
+            LOG.info("event_publish_started eventType={} topic={} correlationId={}",
+                    request.getEventType(), targetTopic, correlationId);
+            LOG.debug("event_publish_key eventType={} correlationId={} partitionKeyPresent={}",
+                    request.getEventType(), correlationId, request.getKey() != null);
 
             producerTemplate.sendBodyAndHeaders(KafkaProducerRoute.DIRECT_PUBLISH_URI, eventMessage, headers);
 
+            idempotencyStore.complete(idempotencyKey);
+            publishingGuard.recordSuccess();
             long duration = System.currentTimeMillis() - startTime;
             LOG.info("event_publish_completed eventType={} topic={} correlationId={} durationMs={}",
                     request.getEventType(), targetTopic, correlationId, duration);
             return PublishResponse.success(correlationId, targetTopic, request.getEventType(), duration);
 
-        } catch (Exception ex) {
+        } catch (RuntimeException ex) {
+            idempotencyStore.release(idempotencyKey);
+            publishingGuard.recordFailure();
             long duration = System.currentTimeMillis() - startTime;
-            String errorMsg = ex instanceof CamelExecutionException && ex.getCause() != null
-                    ? ex.getCause().getMessage()
-                    : ex.getMessage();
-
+            String cause = ex instanceof CamelExecutionException && ex.getCause() != null
+                    ? ex.getCause().getMessage() : ex.getMessage();
             LOG.error("event_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
-                    request.getEventType(), targetTopic, correlationId, duration, errorMsg, ex);
-            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(), errorMsg, duration);
+                    request.getEventType(), targetTopic, correlationId, duration, cause, ex);
+            return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
+                    PublishErrorCode.DELIVERY_FAILED, MESSAGE_DELIVERY_FAILED, duration);
         } finally {
             restoreMdc(MdcKeys.CORRELATION_ID, previousCorrelationId);
             restoreMdc(MdcKeys.EVENT_TYPE, previousEventType);
             restoreMdc(MdcKeys.TOPIC, previousTopic);
+            bulkhead.release();
         }
     }
 
     /**
-     * Publishes a batch of events sequentially.
+     * Publishes a batch of events with a bounded wall-clock budget.
+     *
+     * <p>Events are still submitted sequentially so response order matches
+     * request order, but the circuit breaker and bulkhead are shared with
+     * single-event requests. Once the batch budget is exhausted the remaining
+     * entries fail fast with {@link PublishErrorCode#BATCH_TIMEOUT} instead of
+     * holding the request thread far beyond the ingress timeout.</p>
      *
      * @param requests events to publish; may be {@code null} or empty
      * @return one response per request, in request order
@@ -141,17 +232,46 @@ public class EventPublisherService {
             return responses;
         }
 
-        LOG.info("event_batch_started requested={}", requests.size());
+        long deadline = System.currentTimeMillis() + publishingProperties.getMaxBatchDurationMs();
+        LOG.info("event_batch_started requested={} budgetMs={}",
+                requests.size(), publishingProperties.getMaxBatchDurationMs());
         for (PublishRequest request : requests) {
-            responses.add(publishEvent(request));
+            if (System.currentTimeMillis() > deadline) {
+                responses.add(PublishResponse.failure(UUID.randomUUID().toString(),
+                        request == null ? null : request.getTopic(),
+                        request == null ? null : request.getEventType(),
+                        PublishErrorCode.BATCH_TIMEOUT, MESSAGE_BATCH_TIMEOUT, 0L));
+            } else {
+                responses.add(publishEvent(request));
+            }
         }
-        LOG.info("event_batch_completed requested={} responses={}", requests.size(), responses.size());
+        long failures = responses.stream().filter(response -> !"SUCCESS".equals(response.getStatus())).count();
+        LOG.info("event_batch_completed requested={} responses={} failures={}",
+                requests.size(), responses.size(), failures);
         return responses;
+    }
+
+    private String resolveTopic(PublishRequest request) {
+        String targetTopic = request.getTopic() != null && !request.getTopic().isBlank()
+                ? request.getTopic()
+                : kafkaCamelConfig.getDefaultTopic();
+        return targetTopic == null ? "" : targetTopic;
+    }
+
+    private String resolveCorrelationId() {
+        String previous = MDC.get(MdcKeys.CORRELATION_ID);
+        if (previous != null
+                && com.example.camelkafka.observability.CorrelationIdFilter.ALLOWED_CORRELATION_ID
+                        .matcher(previous).matches()) {
+            return previous;
+        }
+        return UUID.randomUUID().toString();
     }
 
     private Map<String, Object> buildHeaders(PublishRequest request, String targetTopic, String correlationId) {
         Map<String, Object> headers = new HashMap<>();
         headers.put(KafkaConstants.TOPIC, targetTopic);
+        headers.put(KafkaConstants.OVERRIDE_TOPIC, targetTopic);
         if (request.getKey() != null && !request.getKey().isBlank()) {
             headers.put(KafkaConstants.KEY, request.getKey());
         }

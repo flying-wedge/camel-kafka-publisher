@@ -1,0 +1,33 @@
+rules:
+  - id: java-runtime-exec
+    languages: [java]
+    message: "Avoid Runtime.exec; use a bounded ProcessBuilder with a validated command."
+    severity: ERROR
+    patterns:
+      - pattern: Runtime.getRuntime().exec(...)
+  - id: java-print-stack-trace
+    languages: [java]
+    message: "Do not print stack traces; log through SLF4J with the correlation id."
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: $E.printStackTrace(...)
+  - id: java-system-out
+    languages: [java]
+    message: "Do not write to System.out/err in production code."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    patterns:
+      - pattern-either:
+          - pattern: System.out.println(...)
+          - pattern: System.err.println(...)
+  - id: java-weak-random
+    languages: [java]
+    message: "Use SecureRandom for security-sensitive randomness."
+    severity: WARNING
+    patterns:
+      - pattern: new java.util.Random(...)
+      - pattern-not-inside: |
+          class $C { ... SecureRandom ... }

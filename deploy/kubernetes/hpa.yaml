@@ -11,6 +11,8 @@ spec:
   minReplicas: 2
   maxReplicas: 10
   behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
     scaleDown:
       stabilizationWindowSeconds: 300
   metrics:
@@ -20,3 +22,13 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
+    # Custom/queue metric example. Enable once a metrics adapter (for example
+    # prometheus-adapter) exposes the Kafka producer backlog or request queue
+    # depth under this name. CPU alone reacts late to broker outages.
+    # - type: Pods
+    #   pods:
+    #     metric:
+    #       name: camel_kafka_messages_pending
+    #     target:
+    #       type: AverageValue
+    #       averageValue: "500"

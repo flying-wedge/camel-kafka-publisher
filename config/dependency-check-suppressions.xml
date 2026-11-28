@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+    <!--
+      Add a suppression only with a linked advisory, an expiry date and a
+      documented compensating control. The file is intentionally empty so the
+      build fails on every HIGH/CRITICAL finding until it is reviewed.
+    -->
+</suppressions>

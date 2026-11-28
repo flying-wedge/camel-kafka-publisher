@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.controller;
 
 import com.example.camelkafka.api.ApiPaths;
@@ -5,6 +22,7 @@ import com.example.camelkafka.api.ApiSecurity;
 import com.example.camelkafka.api.ApiTags;
 import com.example.camelkafka.config.KafkaCamelConfig;
 import com.example.camelkafka.config.SecurityHardeningProperties;
+import com.example.camelkafka.config.SecurityProperties;
 import com.example.camelkafka.service.MessageMetricsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -47,6 +65,9 @@ public class AdminDashboardController {
     /** Thymeleaf model attribute carrying the dashboard refresh interval. */
     public static final String MODEL_REFRESH_INTERVAL_MS = "refreshIntervalMs";
 
+    /** Thymeleaf model attribute controlling the local credential hint. */
+    public static final String MODEL_SHOW_CREDENTIAL_HINT = "showCredentialHint";
+
     /** Login view name. */
     public static final String VIEW_LOGIN = "login";
 
@@ -61,6 +82,7 @@ public class AdminDashboardController {
     private final MessageMetricsService metricsService;
     private final KafkaCamelConfig kafkaCamelConfig;
     private final SecurityHardeningProperties hardeningProperties;
+    private final SecurityProperties securityProperties;
 
     @Value("${app.ui.refresh-interval-ms:3000}")
     private long refreshIntervalMs;
@@ -71,17 +93,21 @@ public class AdminDashboardController {
      * @param metricsService source of message-processing metrics
      * @param kafkaCamelConfig Kafka configuration displayed in the header
      * @param hardeningProperties request-protection settings
+     * @param securityProperties credential hint switch
      */
     public AdminDashboardController(MessageMetricsService metricsService, KafkaCamelConfig kafkaCamelConfig,
-                                    SecurityHardeningProperties hardeningProperties) {
+                                    SecurityHardeningProperties hardeningProperties,
+                                    SecurityProperties securityProperties) {
         this.metricsService = metricsService;
         this.kafkaCamelConfig = kafkaCamelConfig;
         this.hardeningProperties = hardeningProperties;
+        this.securityProperties = securityProperties;
     }
 
     /**
      * Renders the login page.
      *
+     * @param model Thymeleaf model
      * @return Thymeleaf login view name
      */
     @Operation(
@@ -90,8 +116,9 @@ public class AdminDashboardController {
     @ApiResponse(responseCode = "200", description = "HTML login page",
             content = @Content(mediaType = "text/html"))
     @GetMapping(ApiPaths.LOGIN)
-    public String loginPage() {
-        LOG.debug("login_page_rendered");
+    public String loginPage(Model model) {
+        model.addAttribute(MODEL_SHOW_CREDENTIAL_HINT, securityProperties.isShowCredentialHint());
+        LOG.debug("login_page_rendered credentialHint={}", securityProperties.isShowCredentialHint());
         return VIEW_LOGIN;
     }
 
@@ -118,6 +145,7 @@ public class AdminDashboardController {
         model.addAttribute(MODEL_KAFKA_BROKERS, kafkaCamelConfig.getKafkaBrokers());
         model.addAttribute(MODEL_ALLOW_METRICS_RESET, hardeningProperties.isAllowMetricsReset());
         model.addAttribute(MODEL_REFRESH_INTERVAL_MS, refreshIntervalMs);
+        model.addAttribute(MODEL_SHOW_CREDENTIAL_HINT, securityProperties.isShowCredentialHint());
 
         LOG.info("admin_dashboard_rendered username={} defaultTopic={} kafkaBrokers={}",
                 username, kafkaCamelConfig.getDefaultTopic(), kafkaCamelConfig.getKafkaBrokers());

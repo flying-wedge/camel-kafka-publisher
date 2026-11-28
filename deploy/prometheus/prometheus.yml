@@ -1,9 +1,19 @@
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+  external_labels:
+    environment: local
+
+rule_files:
+  - /etc/prometheus/alerts.yml
 
 scrape_configs:
   - job_name: camel-kafka-publisher
     metrics_path: /actuator/prometheus
+    # Spring Boot 4's Actuator endpoint currently returns 406 for the
+    # OpenMetrics Accept header sent by Prometheus 3.x. Use the text exposition
+    # format explicitly.
+    scrape_protocols: [PrometheusText0.0.4]
     static_configs:
-      - targets: ["app:8080"]
+      # Dedicated management port; the public ingress does not route it.
+      - targets: ["app:8081"]

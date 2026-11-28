@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.service;
 
 import com.example.camelkafka.api.AppStatus;
@@ -39,6 +56,12 @@ public class MessageMetricsService {
 
     /** Maximum number of latency samples retained for percentile calculations. */
     private static final int MAX_LATENCY_SAMPLES = 500;
+
+    /** Maximum number of distinct event types or topics retained for dashboards. */
+    public static final int MAX_DISTRIBUTION_KEYS = 50;
+
+    /** Bucket that absorbs values beyond the bounded distribution. */
+    public static final String OVERFLOW_KEY = "__other__";
 
     /** Micrometer counter for successful Kafka publications. */
     public static final String METRIC_MESSAGES_SUCCEEDED = "camel.kafka.messages.succeeded";
@@ -141,11 +164,11 @@ public class MessageMetricsService {
     private void recordDetails(String correlationId, String eventType, String topic, String key,
                                String status, long durationMs, String errorMessage, int payloadSize) {
         if (eventType != null && !eventType.isBlank()) {
-            eventTypeCounts.computeIfAbsent(eventType, ignored -> new AtomicLong(0)).incrementAndGet();
+            incrementBounded(eventTypeCounts, eventType);
         }
 
         if (topic != null && !topic.isBlank()) {
-            topicCounts.computeIfAbsent(topic, ignored -> new AtomicLong(0)).incrementAndGet();
+            incrementBounded(topicCounts, topic);
         }
 
         MessageMetric metric = new MessageMetric(
@@ -169,6 +192,26 @@ public class MessageMetricsService {
     }
 
     /**
+     * Increments a bounded distribution, folding unseen values into an overflow
+     * bucket once the limit is reached.
+     *
+     * @param counts distribution map
+     * @param key observed value
+     */
+    private void incrementBounded(Map<String, AtomicLong> counts, String key) {
+        AtomicLong existing = counts.get(key);
+        if (existing != null) {
+            existing.incrementAndGet();
+            return;
+        }
+        if (counts.size() < MAX_DISTRIBUTION_KEYS) {
+            counts.computeIfAbsent(key, ignored -> new AtomicLong(0)).incrementAndGet();
+        } else {
+            counts.computeIfAbsent(OVERFLOW_KEY, ignored -> new AtomicLong(0)).incrementAndGet();
+        }
+    }
+
+    /**
      * Builds an aggregated metrics snapshot.
      *
      * @return current counters, rates, latency percentiles and recent activity
@@ -183,14 +226,14 @@ public class MessageMetricsService {
         metrics.setTotalSucceeded(succeeded);
         metrics.setTotalFailed(failed);
 
-        double successRate = processed > 0 ? (succeeded * 100.0) / processed : 100.0;
-        double failureRate = processed > 0 ? (failed * 100.0) / processed : 0.0;
+        double successRate = processed > 0 ? succeeded * 100.0 / processed : 100.0;
+        double failureRate = processed > 0 ? failed * 100.0 / processed : 0.0;
         metrics.setSuccessRatePercent(Math.round(successRate * 100.0) / 100.0);
         metrics.setFailureRatePercent(Math.round(failureRate * 100.0) / 100.0);
 
         long uptimeSeconds = Math.max(1, Instant.now().getEpochSecond() - startTime.getEpochSecond());
         metrics.setUptimeSeconds(uptimeSeconds);
-        metrics.setThroughputPerSecond(Math.round(((double) processed / uptimeSeconds) * 100.0) / 100.0);
+        metrics.setThroughputPerSecond(Math.round((double) processed / uptimeSeconds * 100.0) / 100.0);
 
         List<Long> latencySnapshot;
         synchronized (latencies) {
@@ -200,7 +243,7 @@ public class MessageMetricsService {
         if (!latencySnapshot.isEmpty()) {
             Collections.sort(latencySnapshot);
             long sum = latencySnapshot.stream().mapToLong(Long::longValue).sum();
-            metrics.setAverageLatencyMs(Math.round(((double) sum / latencySnapshot.size()) * 10.0) / 10.0);
+            metrics.setAverageLatencyMs(Math.round((double) sum / latencySnapshot.size() * 10.0) / 10.0);
             metrics.setMinLatencyMs(latencySnapshot.get(0));
             metrics.setMaxLatencyMs(latencySnapshot.get(latencySnapshot.size() - 1));
 

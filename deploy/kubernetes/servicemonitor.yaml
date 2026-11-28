@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: camel-kafka-publisher
+  namespace: camel-kafka
+  labels:
+    app.kubernetes.io/name: camel-kafka-publisher
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: camel-kafka-publisher
+  namespaceSelector:
+    matchNames:
+      - camel-kafka
+  endpoints:
+    # Dedicated management port; never exposed through the public ingress.
+    - port: management
+      path: /actuator/prometheus
+      interval: 30s
+      scrapeTimeout: 10s

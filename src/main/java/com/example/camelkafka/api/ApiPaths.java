@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.api;
 
 /**
@@ -108,6 +125,33 @@ public final class ApiPaths {
 
     /** All admin API requests. */
     public static final String ADMIN_API_ALL = "/api/v1/admin/**";
+
+    /** Dedicated session-authenticated browser API used by the dashboard. */
+    public static final String ADMIN_BROWSER_API = "/admin/api";
+
+    /** All browser API requests. */
+    public static final String ADMIN_BROWSER_API_ALL = ADMIN_BROWSER_API + "/**";
+
+    /** All Actuator endpoints exposed on the management port. */
+    public static final String ACTUATOR_ALL = "/actuator/**";
+
+    /** Browser metrics endpoint. */
+    public static final String BROWSER_METRICS = "/metrics";
+
+    /** Browser observability endpoint. */
+    public static final String BROWSER_OBSERVABILITY = "/observability";
+
+    /** Browser publish endpoint. */
+    public static final String BROWSER_PUBLISH = "/publish";
+
+    /** Browser metrics reset endpoint. */
+    public static final String BROWSER_METRICS_RESET = "/metrics/reset";
+
+    /** Browser DLQ listing endpoint. */
+    public static final String BROWSER_DLQ = "/dlq";
+
+    /** Browser DLQ replay endpoint. */
+    public static final String BROWSER_DLQ_REPLAY = "/dlq/replay";
 
     /** All event API requests. */
     public static final String EVENTS_ALL = "/api/v1/events/**";

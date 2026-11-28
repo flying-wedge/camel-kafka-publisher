@@ -1,0 +1,16 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: camel-kafka-publisher
+  namespace: camel-kafka
+  labels:
+    app.kubernetes.io/name: camel-kafka-publisher
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: camel-kafka-publisher
+  podMetricsEndpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 30s

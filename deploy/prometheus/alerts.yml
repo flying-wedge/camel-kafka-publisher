@@ -1,0 +1,86 @@
+groups:
+  - name: camel-kafka-publisher-slo
+    interval: 30s
+    rules:
+      - alert: CamelKafkaPublisherDown
+        expr: up{job="camel-kafka-publisher"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Camel Kafka publisher is not scrapeable"
+          description: "The management endpoint has been down for more than 2 minutes."
+
+      - alert: CamelKafkaPublishFailureRateHigh
+        expr: |
+          sum(rate(camel_kafka_messages_failed_total[5m]))
+          /
+          clamp_min(sum(rate(camel_kafka_messages_succeeded_total[5m]))
+                    + sum(rate(camel_kafka_messages_failed_total[5m])), 0.001)
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Publish failure rate above 5%"
+          description: "More than 5% of event publications failed over the last 5 minutes."
+          runbook_url: "https://github.com/your-org/camel-kafka-publisher/blob/main/docs/RUNBOOK.md#publish-failures"
+
+      - alert: CamelKafkaP95LatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(camel_kafka_publish_duration_seconds_bucket[5m])) by (le)
+          ) > 5
+        for: 10m
+        labels:
+          severity: warning
+          service: camel-kafka-publisher
+        annotations:
+          summary: "P95 publish latency above 5 seconds"
+          description: "Publishing latency is approaching the request timeout budget."
+
+      - alert: CamelKafkaDlqFallbackUsed
+        expr: increase(camel_kafka_dlq_fallback_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Dead letters were written to the local fallback store"
+          description: "The configured DLQ endpoint is unavailable; inspect and replay /api/v1/admin/dlq."
+
+      - alert: CamelKafkaDlqLost
+        expr: increase(camel_kafka_dlq_lost_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Dead letters could not be persisted"
+          description: "A DLQ delivery failed and the local fallback also failed. Data loss is possible."
+
+      - alert: CamelKafkaCircuitOpen
+        expr: increase(security_login_failures_total[10m]) > 50
+        for: 5m
+        labels:
+          severity: warning
+          service: camel-kafka-publisher
+        annotations:
+          summary: "Elevated authentication failures"
+          description: "Possible credential stuffing or brute-force activity."
+
+      - alert: CamelKafkaHttp5xx
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          > 0.02
+        for: 5m
+        labels:
+          severity: warning
+          service: camel-kafka-publisher
+        annotations:
+          summary: "HTTP 5xx rate above 2%"
+          description: "The service is returning server errors at an elevated rate."

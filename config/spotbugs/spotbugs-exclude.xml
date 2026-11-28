@@ -1,18 +1,61 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <FindBugsFilter>
     <!--
-      DTOs intentionally expose their mutable collections so Jackson and Thymeleaf can read them.
-      Immutable defensive copies are not required for these request/response models.
+      Request/response DTOs intentionally expose their mutable collections so
+      Jackson, Thymeleaf and the dashboard can read them. The exclusion is
+      limited to the model and snapshot DTOs.
     -->
     <Match>
-        <Bug pattern="EI_EXPOSE_REP"/>
+        <Class name="~com\.example\.camelkafka\.model\..*"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
     <Match>
+        <Class name="com.example.camelkafka.observability.ObservabilitySnapshot"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+
+    <!--
+      Configuration property holders are bound and mutated by Spring Boot's
+      binder, which requires mutable fields and collection getters.
+    -->
+    <Match>
+        <Class name="~com\.example\.camelkafka\.config\.(SecurityProperties|SecurityProperties\$User|SecurityHardeningProperties|PublishingProperties|DeadLetterProperties|IdempotencyProperties|OidcProperties|KafkaClientProperties)"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+
+    <!--
+      Constructor injection of Spring-managed collaborators is intentional; the
+      container owns their lifecycle. Only EI_EXPOSE_REP2 is suppressed, and only
+      for classes carrying a Spring stereotype annotation.
+    -->
+    <Match>
+        <Annotation name="org.springframework.stereotype.Component"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Annotation name="org.springframework.stereotype.Service"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Annotation name="org.springframework.stereotype.Controller"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Annotation name="org.springframework.web.bind.annotation.RestController"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Annotation name="org.springframework.context.annotation.Configuration"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
 
-    <!-- The publisher translates any Camel/Kafka failure into a structured failure response. -->
+    <!-- Servlet streams and cached read models are returned by design. -->
     <Match>
-        <Bug pattern="REC_CATCH_EXCEPTION"/>
+        <Class name="com.example.camelkafka.security.SizeLimitingRequestWrapper"/>
+        <Bug pattern="EI_EXPOSE_REP"/>
+    </Match>
+    <Match>
+        <Class name="com.example.camelkafka.observability.ObservabilityService"/>
+        <Bug pattern="EI_EXPOSE_REP"/>
     </Match>
 </FindBugsFilter>

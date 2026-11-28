@@ -2,7 +2,8 @@ name: apachecamel
 
 services:
   kafka:
-    image: apache/kafka:3.9.0
+    # Digest-pinned for reproducible local runs.
+    image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
     container_name: camel-kafka-broker
     ports:
       # Host clients use localhost:9092; inside the network the broker
@@ -31,7 +32,7 @@ services:
       start_period: 15s
 
   kafka-init:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
     depends_on:
       kafka:
         condition: service_healthy
@@ -53,6 +54,9 @@ services:
         condition: service_completed_successfully
     ports:
       - "8080:8080"
+      # Management port: local scraping and debugging only. Never expose it
+      # through a public ingress in production.
+      - "127.0.0.1:8081:8081"
     environment:
       KAFKA_BROKERS: kafka:9092
       DEFAULT_TOPIC: events.general
@@ -61,13 +65,29 @@ services:
       APP_SECURITY_ADMIN_PASSWORD: ${APP_SECURITY_ADMIN_PASSWORD:-admin123}
       APP_SECURITY_USER_USERNAME: ${APP_SECURITY_USER_USERNAME:-user}
       APP_SECURITY_USER_PASSWORD: ${APP_SECURITY_USER_PASSWORD:-user123}
-      ALLOWED_TOPIC_PATTERN: ${ALLOWED_TOPIC_PATTERN:-.*}
+      ALLOWED_TOPIC_PATTERN: "^[A-Za-z0-9._-]{1,249}$"
+      KAFKA_PREFLIGHT_ENABLED: "true"
+      MANAGEMENT_PORT: "8081"
       MANAGEMENT_ENDPOINTS: health,info,metrics,prometheus
+      TRUSTED_PROXY_RANGES: ""
+      DLQ_FALLBACK_DIR: /app/data/dlq
+    volumes:
+      - dlq-data:/app/data
 
   prometheus:
-    image: prom/prometheus:v3.1.0
+    image: prom/prometheus:v3.1.0@sha256:6559acbd5d770b15bb3c954629ce190ac3cbbdb2b7f1c30f0385c4e05104e218
     container_name: camel-kafka-prometheus
     depends_on:
       - app
     volumes:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:9090:9090"
+
+volumes:
+  dlq-data:

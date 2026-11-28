@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.observability;
 
 import io.micrometer.core.instrument.Counter;
@@ -28,6 +45,12 @@ public class ObservabilityMetrics {
     /** Name of the counter tracking HTTP responses with a server error status. */
     public static final String REQUESTS_ERRORS = "http.requests.errors";
 
+    /** Maximum length of a URI label accepted by the recorder. */
+    public static final int MAX_URI_LENGTH = 100;
+
+    /** Bounded label used for unknown or unsafe URI values. */
+    public static final String UNMATCHED_URI = "/other";
+
     private final MeterRegistry meterRegistry;
     private final Counter errorCounter;
 
@@ -52,18 +75,28 @@ public class ObservabilityMetrics {
      * @param durationMs request duration in milliseconds
      */
     public void record(String method, String uri, int status, long durationMs) {
+        String boundedUri = boundedUri(uri);
+        String boundedMethod = method == null || method.isBlank() || method.length() > 16
+                ? "UNKNOWN" : method;
         meterRegistry.counter(REQUESTS_TOTAL,
-                        "method", method,
-                        "uri", uri,
+                        "method", boundedMethod,
+                        "uri", boundedUri,
                         "status", String.valueOf(status))
                 .increment();
 
-        meterRegistry.timer(REQUESTS_DURATION, "method", method, "uri", uri)
+        meterRegistry.timer(REQUESTS_DURATION, "method", boundedMethod, "uri", boundedUri)
                 .record(Math.max(0L, durationMs), TimeUnit.MILLISECONDS);
 
         if (status >= 500) {
             errorCounter.increment();
         }
+    }
+
+    private String boundedUri(String uri) {
+        if (uri == null || uri.isBlank() || uri.length() > MAX_URI_LENGTH || !uri.startsWith("/")) {
+            return UNMATCHED_URI;
+        }
+        return uri;
     }
 
     /**

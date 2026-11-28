@@ -1,0 +1,37 @@
+# Local development profile: the only place where well-known credentials exist.
+server:
+  forward-headers-strategy: none
+
+management:
+  endpoint:
+    health:
+      # Local only: expose component details for debugging.
+      show-details: always
+  info:
+    env:
+      enabled: true
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+app:
+  security:
+    show-credential-hint: true
+    admin:
+      username: ${APP_SECURITY_ADMIN_USERNAME:admin}
+      password: ${APP_SECURITY_ADMIN_PASSWORD:admin123}
+      roles: ${APP_SECURITY_ADMIN_ROLES:ADMIN,USER}
+    user:
+      username: ${APP_SECURITY_USER_USERNAME:user}
+      password: ${APP_SECURITY_USER_PASSWORD:user123}
+      roles: ${APP_SECURITY_USER_ROLES:USER}
+  kafka:
+    # Local runs must not fail when no broker is reachable.
+    preflight-enabled: ${KAFKA_PREFLIGHT_ENABLED:false}
+
+logging:
+  level:
+    org.apache.camel: ${LOG_LEVEL_CAMEL:INFO}

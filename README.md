@@ -1,6 +1,6 @@
 # Apache Camel ↔ Kafka Middleware Spring Boot Application
 
-A production-ready Spring Boot 3 & Apache Camel 4 middleware service designed for routing and publishing events to Apache Kafka with enterprise telemetry, comprehensive security, and an interactive Admin Metrics Dashboard.
+A production-ready Spring Boot 4 & Apache Camel 4 middleware service designed for routing and publishing events to Apache Kafka with enterprise telemetry, comprehensive security, and an interactive Admin Metrics Dashboard.
 
 ---
 
@@ -25,7 +25,7 @@ A production-ready Spring Boot 3 & Apache Camel 4 middleware service designed fo
 │         │                                                                              │
 │         ├─► Header Enrichment (Correlation ID, Event Type, Timestamp, Partition Key)    │
 │         ├─► Payload Serialization (Automatic Jackson JSON Marshalling)                 │
-│         ├─► Dynamic Topic Routing (toD: kafka:${header.kafka.TOPIC})                   │
+│         ├─► Fixed Kafka Endpoint + Validated OVERRIDE_TOPIC Header                      │
 │         ├─► Latency & Metric Interceptors (Micrometer & In-Memory Time Series)          │
 │         └─► Fault Tolerance & Error Handling (DLQ Route: direct:kafka-dlq)              │
 └────────────────────────────────────┬───────────────────────────────────────────────────┘
@@ -52,17 +52,25 @@ A production-ready Spring Boot 3 & Apache Camel 4 middleware service designed fo
 
 ## 🔑 Security & Credentials
 
-The portal is secured using **Spring Security** with role-based access control (RBAC):
+The application has two security boundaries:
 
-| User | Password | Roles | Access Privileges |
-| :--- | :--- | :--- | :--- |
-| **`admin`** | `admin123` | `ROLE_ADMIN`, `ROLE_USER` | Full access to Admin UI (`/admin`), Admin Metrics API (`/api/v1/admin/**`), and Event Publishing API |
-| **`user`** | `user123` | `ROLE_USER` | Access to Event Publishing API (`/api/v1/events/**`). Denied (403 Forbidden) on Admin UI and Admin Metrics |
+- **Machine API** (`/api/**`): stateless HTTP Basic by default, or OIDC bearer
+  tokens when `OIDC_ENABLED=true`. CSRF is disabled because no cookies are used.
+- **Browser UI** (`/admin/**` and `/admin/api/**`): form login with a session
+  cookie and CSRF protection. The dashboard sends the CSRF token from meta tags;
+  credentials are never embedded in JavaScript.
 
-These are development defaults. Override usernames, passwords and roles with
-`APP_SECURITY_ADMIN_USERNAME`, `APP_SECURITY_ADMIN_PASSWORD`,
-`APP_SECURITY_ADMIN_ROLES`, `APP_SECURITY_USER_USERNAME`,
-`APP_SECURITY_USER_PASSWORD` and `APP_SECURITY_USER_ROLES`.
+| Profile | User | Password | Roles | Access |
+| :--- | :--- | :--- | :--- | :--- |
+| `local` only | **`admin`** | `admin123` | `ROLE_ADMIN`, `ROLE_USER` | Dashboard, admin API and event API |
+| `local` only | **`user`** | `user123` | `ROLE_USER` | Event API |
+| any other | required | required | configurable | Startup fails for blank, default or <12-character passwords |
+
+The default credentials exist **only** in `application-local.yml`, which is the
+default profile for local runs. The login page renders the credential hint only
+in that profile. In every other profile supply `APP_SECURITY_ADMIN_USERNAME`,
+`APP_SECURITY_ADMIN_PASSWORD`, `APP_SECURITY_USER_USERNAME` and
+`APP_SECURITY_USER_PASSWORD` from a secret manager.
 
 ---
 
@@ -76,16 +84,17 @@ Key groups:
 
 | Group | Variables | Examples |
 | :--- | :--- | :--- |
-| Server | `SERVER_PORT`, `SERVER_SHUTDOWN`, `SHUTDOWN_TIMEOUT` | `SERVER_PORT=8080` |
+| Server | `SERVER_PORT`, `SERVER_SHUTDOWN`, `SHUTDOWN_TIMEOUT`, `MANAGEMENT_PORT` | `SERVER_PORT=8080`, `MANAGEMENT_PORT=8081` |
 | Application | `APP_NAME`, `APP_VERSION`, `APP_ENV` | `APP_ENV=staging` |
 | Kafka | `KAFKA_BROKERS`, `DEFAULT_TOPIC`, `KAFKA_RETRIES`, `KAFKA_ACKS`, `KAFKA_CLIENT_ID`, `KAFKA_COMPRESSION_TYPE`, `KAFKA_DLQ_ENDPOINT`, `KAFKA_ENABLE_IDEMPOTENCE`, `KAFKA_HEALTH_TIMEOUT_MS` | `KAFKA_BROKERS=broker:9092` |
 | Publishing | `ALLOWED_TOPIC_PATTERN`, `MAX_BATCH_SIZE`, `KAFKA_MAX_REDELIVERIES`, `KAFKA_REDELIVERY_DELAY_MS`, `KAFKA_REDELIVERY_BACKOFF_MULTIPLIER` | `ALLOWED_TOPIC_PATTERN=events\\..*` |
 | Security | `APP_SECURITY_*_USERNAME`, `_PASSWORD`, `_ROLES` | `APP_SECURITY_ADMIN_PASSWORD=change-me` |
-| Request protection | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`, `MAX_REQUEST_BYTES`, `ALLOW_METRICS_RESET`, `TRUST_FORWARDED_FOR` | `RATE_LIMIT_PER_MINUTE=1200` |
+| Request protection | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`, `MAX_REQUEST_BYTES`, `ALLOW_METRICS_RESET`, `TRUSTED_PROXY_RANGES`, `LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCKOUT_MS` | `TRUSTED_PROXY_RANGES=10.0.0.0/8` |
+| OIDC (optional) | `OIDC_ENABLED`, `OIDC_ISSUER_URI`, `OIDC_AUTHORITIES_CLAIM`, `OIDC_AUTHORITY_PREFIX` | `OIDC_ENABLED=true` |
 | URLs / OpenAPI | `APP_BASE_URL`, `APP_OPENAPI_TITLE`, `APP_CONTACT_*`, `APP_LICENSE_*`, `SPRINGDOC_*` | `APP_BASE_URL=https://events.example.com` |
 | Observability / UI | `OBSERVABILITY_CACHE_MS`, `UI_REFRESH_INTERVAL_MS` | `OBSERVABILITY_CACHE_MS=2000` |
 | Sessions | `SESSION_COOKIE_SAME_SITE`, `SESSION_COOKIE_SECURE`, `SERVER_ERROR_INCLUDE_MESSAGE` | `SESSION_COOKIE_SAME_SITE=strict` |
-| Management / logs | `MANAGEMENT_ENDPOINTS`, `LOG_LEVEL_ROOT`, `LOG_LEVEL_APP`, `LOG_LEVEL_CAMEL` | `LOG_LEVEL_APP=DEBUG` |
+| Management / logs / tracing | `MANAGEMENT_ENDPOINTS`, `LOG_LEVEL_*`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SAMPLING_PROBABILITY` | `SPRING_PROFILES_ACTIVE=prod,tracing` |
 
 Load the example file in a shell:
 
@@ -95,54 +104,101 @@ set -a; source .env.example; set +a
 ```
 
 The Kafka topic is selected per request (`PublishRequest.topic`) or falls back
-to `DEFAULT_TOPIC`. The broker list, DLQ endpoint, credentials, base URL,
-Actuator exposure and Swagger paths no longer require code changes.
+to `DEFAULT_TOPIC`. Topics must match the configured allowlist (strict
+Kafka-safe characters by default) and are passed to Camel through the
+`KafkaConstants.OVERRIDE_TOPIC` header, never interpolated into an endpoint URI.
 
 ---
 
 ## 🛡️ Production hardening
 
-- Per-instance request rate limiting and request-body size enforcement, with a
-  bounded client-window map so unique-address floods cannot exhaust memory.
-- Topic allowlist, bounded batch size, configurable redelivery/backoff and
-  failure metadata headers before the DLQ route.
-- Batch elements are validated individually; the DLQ route has its own error
-  handler so a failing DLQ endpoint cannot loop through the global handler.
-- Payload size is measured on the serialized bytes Kafka receives, including
-  stream-based JSON marshalling.
-- Kafka idempotent producer defaults (`enable.idempotence=true`, `acks=all`,
-  bounded in-flight requests).
-- Readiness combines Camel state, configuration and a real Kafka metadata check;
-  the admin client receives only the producer's security-related settings.
-- Swagger/OpenAPI and metric reset are disabled by the `prod` profile.
-- Session cookies are HTTP-only with `SameSite=Lax`; production adds
-  `Secure`, trusts ingress `X-Forwarded-*` headers and never exposes exception
-  messages or stack traces.
-- Chart.js is bundled locally. The CSP uses a per-request nonce for scripts, so
-  `script-src 'unsafe-inline'` is not required; inline event handlers were
-  replaced with `addEventListener` bindings.
-- Unexpected failures return a sanitized RFC 7807 500 with a correlation id,
-  while Spring framework exceptions keep their original status.
-- `application-prod.yml` requires explicit credentials and Kafka SASL settings;
-  there are no production defaults for secrets.
-- The dashboard polls less frequently and snapshot aggregation is cached.
+- **Management isolation (S2):** Actuator and Prometheus listen on port `8081`,
+  excluded from the public ingress, restricted by NetworkPolicy and exposed with
+  `show-details: never` outside local development. Health probes use the
+  management port.
+- **Credential safety (S3):** default credentials live only in
+  `application-local.yml`. Bean validation plus a startup guard reject blank,
+  well-known and short production passwords. The login hint is local-only.
+- **Spoof-resistant rate limiting (S4):** client identity is the rightmost
+  untrusted hop of `X-Forwarded-For`; proxies must be listed in
+  `TRUSTED_PROXY_RANGES`. The per-client window cache is bounded and evicts a
+  batch instead of clearing every counter.
+- **Body limits (S5):** every request body is wrapped in a counting stream, so
+  `Content-Length` forgery and `Transfer-Encoding: chunked` cannot bypass the
+  limit; overflow returns 413.
+- **CSRF (S6):** machine endpoints are stateless Basic/OIDC with no cookies and
+  no CSRF; dashboard state changes use session cookies plus a CSRF token on
+  `/admin/api/**`. The dashboard never embeds credentials.
+- **Login protection (S7):** per-username and per-address failure windows,
+  lockout with `Retry-After`, dedicated audit events, and an optional OIDC
+  resource-server profile.
+- **No internal detail leakage (S8):** publish responses carry stable error
+  codes and generic messages; causes are logged with the correlation ID.
+- **Input validation (S9):** bounded/patterned event type, topic, key, source,
+  metadata and idempotency key. Metadata is `Map<String,String>` with entry and
+  value limits. Null batch elements return 400.
+- **Bounded cardinality (S10):** HTTP metric labels use the handler pattern or
+  a fixed bucket; event/topic distributions are capped at 50 keys plus
+  `__other__`; recent history is capped.
+- **Topic safety (S11):** strict allowlist by default and a fixed Kafka endpoint
+  using `OVERRIDE_TOPIC`, eliminating endpoint-option injection and unbounded
+  dynamic endpoints.
+- **Browser hardening (S12):** Swagger/OpenAPI are disabled outside local/dev;
+  CSP has no `style-src 'unsafe-inline'`; styles are external files; the
+  dashboard renders data with `textContent`/DOM APIs (no `innerHTML`), and
+  sensitive partition keys are not logged at INFO.
+- **Circuit breaker and bulkhead (A1):** consecutive delivery failures open a
+  circuit; a bounded semaphore caps concurrent publishes; batches have a
+  45-second wall-clock budget; Kafka delivery timeout is 30 seconds, below the
+  55-second ingress timeout.
+- **DLQ durability (A2):** the DLQ route retries the configured endpoint and
+  persists failures to an hourly append-only fallback file. Admin endpoints list
+  and replay entries; Prometheus alerts fire on fallback use and data loss.
+- **Idempotency (A3):** optional `idempotencyKey` with a pluggable store
+  (in-memory, bounded, TTL) suppresses duplicate client retries. Delivery is
+  at-least-once; exactly-once is not claimed.
+- **Health (A4):** readiness checks every Camel route's status, caches Kafka
+  connectivity for a short TTL, and an optional startup preflight verifies
+  topic/ACL access with the same typed client settings as the producer.
+- **Graceful shutdown (A5):** Spring drains for 35 seconds, Kafka delivery
+  times out at 30 seconds, Kubernetes allows 60 seconds with a 10-second
+  preStop delay.
+- **Governance:** Apache-2.0 LICENSE/NOTICE, SECURITY.md, CODEOWNERS and CI
+  gates for tests, coverage, static analysis, dependency hygiene, RAT, Semgrep,
+  IaC/container/shell lint, SBOM and vulnerability scans.
+
+### Residual risk (accepted, documented)
+
+| Risk | Mitigation / decision |
+| :--- | :--- |
+| In-memory idempotency store is per replica | Pluggable `IdempotencyStore`; use a shared Redis/DB implementation for multi-replica duplicate suppression. At-least-once semantics remain. |
+| DLQ fallback is a local file store | Kubernetes uses an `emptyDir`; replace with a PVC or object-store-backed implementation for cross-pod durability. Alerting covers lost entries. |
+| Rate limiter and login lockout are per instance | Enforce global limits at the ingress/API gateway and use shared lockout storage for multi-replica deployments. |
+| OIDC is optional and disabled by default | Enable it with `OIDC_ENABLED=true` plus issuer/JWK settings when an IdP is available; Basic remains for machine clients. |
+| No Schema Registry/Avro/Protobuf | JSON envelopes only. Add a schema registry profile and serializer before enforcing schemas. |
+| Management port is unauthenticated | Separated from the ingress, restricted by NetworkPolicy and `show-details: never`. Add Basic/mTLS at the monitoring layer if required. |
+| OTLP exporter is best-effort | Tracing is sampled and disabled by default; export failures never block publishing. |
 
 ## 🚀 Deployment
 
-- `Dockerfile` — multi-stage, non-root runtime image with a container
-  `HEALTHCHECK` and OCI labels.
-- `compose.yaml` — local Kafka (KRaft), topic bootstrap, app and Prometheus,
-  with separate internal/external Kafka listeners and a broker health check.
-- `scripts/smoke-test.sh` — readiness, publish/consume and Prometheus scrape
-  verification, also run by the CI smoke job.
-- `deploy/kubernetes/` — Namespace, ConfigMap, Deployment, Service, Ingress,
-  HPA, PDB, NetworkPolicy and ServiceAccount with Kustomize.
-- `deploy/README.md` — image build, Kubernetes secret requirements and Kafka
-  production guidance.
+- `Dockerfile` — multi-stage, digest-pinned bases, non-root UID/GID 999,
+  wildcard JAR copy, reproducible build timestamp, readiness healthcheck on
+  port 8081 and `MaxRAMPercentage=65`.
+- `compose.yaml` — local Kafka (KRaft), topic bootstrap, app, and Prometheus
+  with digest-pinned images. Management is published only on `127.0.0.1:8081`.
+- `scripts/smoke-test.sh` — readiness on the management port, publish/consume
+  and Prometheus scrape verification; run by `make smoke` and CI.
+- `deploy/kubernetes/` — Namespace with restricted Pod Security labels,
+  ConfigMap, Deployment (UID 999, read-only root filesystem, probes on the
+  management port, 60-second grace period, config checksum annotation),
+  Service (separate management port), Ingress (no actuator paths, 55-second
+  proxy timeouts), HPA (CPU plus a documented custom-metric option), PDB,
+  NetworkPolicy (Kafka 9092/9093/9094, OTLP, kubelet probes), ServiceMonitor,
+  PodMonitor, PriorityClass and ServiceAccount.
+- `deploy/README.md` — image build, Kubernetes secret requirements, digest
+  pinning, External/Sealed Secrets guidance and Kafka production guidance.
 
 See `deploy/README.md` for the cloud deployment steps.
-
----
 
 ## 📡 API Reference
 
@@ -218,11 +274,15 @@ Returns a minimal unauthenticated projection with `status`, `application`, `vers
 
 Interactive API documentation is published with springdoc-openapi:
 
+OpenAPI is **disabled by default** and enabled only by the `local`/`dev`
+profiles (`SPRINGDOC_ENABLED=true`). Local URLs:
+
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
 - **OpenAPI 3 JSON**: `http://localhost:8080/v3/api-docs`
 - **OpenAPI 3 YAML**: `http://localhost:8080/v3/api-docs.yaml`
 
-Use the **Authorize** button with `admin/admin123` or `user/user123`. Every controller endpoint is tagged and documented, including request/response schemas, validation errors, security requirements and the optional `X-Correlation-ID` header.
+Use the **Authorize** button with the local-only credentials. Never enable
+Swagger in production. Every controller endpoint is tagged and documented, including request/response schemas, validation errors, security requirements and the optional `X-Correlation-ID` header.
 
 ---
 
@@ -249,8 +309,17 @@ Set `baseUrl` to `http://localhost:8080`. Publishing requires a Kafka broker; by
 
 - **Structured JSON logs** (`logback-spring.xml`): every console line is a JSON object with `application`, `version`, `environment`, `correlationId`, logger, thread, level and timestamp. Run with `--spring.profiles.active=plain` for human-readable logs.
 - **Correlation IDs**: incoming `X-Correlation-ID` headers are validated and reused; otherwise a UUID is generated, echoed on the response and propagated to Camel using MDC logging.
-- **Metrics**: Micrometer counters/timers for Kafka publishing plus Prometheus scraping at `/actuator/prometheus` (public read-only scrape endpoint).
-- **Health**: Actuator health indicator `camelKafka` reports Camel and Kafka configuration state.
+- **Metrics**: Micrometer counters/timers for Kafka publishing and a dedicated
+  HTTP metric with bounded URI labels. Prometheus scrapes
+  `http://<pod>:8081/actuator/prometheus` on the management port.
+- **Health**: `camelKafka` checks every route's status; `kafkaConnectivity`
+  caches `describeCluster` for 10 seconds. Readiness also includes an optional
+  startup topic/ACL preflight.
+- **Alerting**: `deploy/prometheus/alerts.yml` defines availability, failure-rate,
+  latency, DLQ fallback/loss, 5xx and login-failure alerts;
+  `deploy/grafana/dashboard.json` is a ready SLO dashboard.
+- **Tracing**: `SPRING_PROFILES_ACTIVE=prod,tracing` enables OTLP export
+  (`OTEL_EXPORTER_OTLP_ENDPOINT`, sampled at 10% by default).
 - **Dashboard**: the admin UI includes live cards for JVM uptime, heap, threads, GC, HTTP traffic, message pipeline health, Camel state, Kafka brokers, and a component health table.
 
 ---
@@ -269,67 +338,59 @@ Key UI features:
 
 ## 🧪 Test Suite
 
-The test suite consists of **116 tests** across unit, integration, UI and functional layers, with JaCoCo gates of **80% line and branch coverage per class** and **80% line and branch coverage for the bundle**. Current coverage is approximately 99.7% of lines and 91.5% of branches. The Testcontainers suite is skipped when Docker is unavailable and runs in CI.
+The suite contains **225 tests** across unit, integration, browser-opt-in and
+functional layers. JaCoCo enforces **80% line and branch coverage per class**
+and for the bundle. Docker is required by default for the real-broker
+Testcontainers test; CI cannot silently skip it, and developers can opt out
+explicitly with `-DskipDockerTests=true`.
 
-- **Unit Tests**:
-  - `MessageMetricsServiceTest` / `MessageMetricsServiceEdgeCasesTest`: Counters, percentile calculations, distributions, rolling windows, history caps, Micrometer gauges and reset operations.
-  - `EventPublishingControllerTest`, `AdminMetricsRestControllerTest`, `AdminDashboardControllerTest`, `ObservabilityRestControllerTest`: REST and view contracts, validation, status codes and batch publishing.
-  - `EventPublisherServiceTest`: Header enrichment, default topic selection, metadata propagation, success/failure translation and batch behavior.
-  - `KafkaProducerRouteCamelTest`: Camel route header enrichment, JSON serialization, success metrics, default-topic fallback and DLQ failure handling using `AdviceWith` and mock endpoints.
-  - `KafkaCamelConfigTest`, `KafkaHealthConfigTest`, `SecurityConfigTest`, `ConfigurationPropertiesTest`, `ModelCoverageTest`: Configuration holders, credentials, hardening limits, admin-client security filtering and complete DTO accessor coverage.
-  - `ObservabilityMetricsTest`, `ObservabilityServiceTest`, `CorrelationIdFilterTest`, `RequestProtectionFilterTest`, `CspNonceFilterTest`, `CspNonceModelAdviceTest`, `CamelKafkaHealthIndicatorTest`, `KafkaConnectivityHealthIndicatorTest`: HTTP telemetry, snapshot caching, correlation/MDC, rate limiting, tracked-client bounds, CSP nonces, readiness and Actuator health states.
-  - `GlobalExceptionHandlerTest`: RFC 7807 validation, malformed-body, type-mismatch, 405, 415, 404, sanitized 500 and response-status handling.
-- **Integration Tests**:
-  - `AdminSecurityIntegrationTest`: Validates Spring Security rules (unauthenticated redirect, standard user 403 Forbidden, admin user 200 OK) including the observability endpoints.
-  - `KafkaPublishingIntegrationTest`: Spins up an embedded Kafka broker, routes messages through Camel, and verifies consumption with a real Kafka client consumer.
-  - `KafkaTestcontainersIntegrationTest`: Publishes and consumes through a real Kafka container; skipped automatically when Docker is unavailable.
-- **UI Tests**:
-  - `AdminUiIntegrationTest`: Renders the dashboard through the full security/MVC stack and asserts the exact HTML contract — nonce-based CSP matching the inline script, local Chart.js, absence of inline event handlers, KPI/chart/publisher controls, template shortcuts and configured refresh interval.
-  - `AdminUiMetricsResetDisabledTest`: Verifies that disabling metric resets hides the reset control while keeping refresh and publishing available.
-  - `LoginUiIntegrationTest`: Secure login form rendering with CSRF, successful form login, invalid credentials, admin-role protection and logout redirect.
-- **Functional / End-to-End Tests**:
-  - `EndToEndEventProcessingFunctionalTest`: Full end-to-end scenario exercising authentication, multi-event publishing through Camel into Kafka, metrics aggregation, observability endpoints and admin UI rendering.
+Security and reliability tests include:
 
-To run the entire test suite and verification pipeline:
-```bash
-./mvnw verify
-```
-
-To run the application:
-```bash
-./mvnw spring-boot:run
-```
-
-The Maven Wrapper pins Maven 3.9.9, so the build does not depend on a local
-Maven installation. The `Makefile` exposes the same workflows:
+- strict correlation-ID validation and DOM-only dashboard rendering;
+- spoofed `X-Forwarded-For`, chunked body overflow and CSRF rejection;
+- null batch elements, metadata/key limits and endpoint-option injection;
+- login lockout, startup credential validation and management-port isolation;
+- circuit breaker, bulkhead, idempotency, DLQ fallback and replay;
+- bounded Micrometer/event/topic cardinality;
+- a Playwright test (tag `browser`, excluded from the default build) that logs
+  in, renders charts and fails on CSP/JavaScript errors.
 
 ```bash
-make verify   # tests, coverage, static analysis, Javadoc
-make up       # Kafka, app and Prometheus via Docker Compose
-make smoke    # readiness, publish/consume and Prometheus checks
-make down
+./mvnw clean verify                 # full local gate
+./mvnw -DskipDockerTests=true verify  # no Docker locally
+make up && make smoke && make down   # Compose end-to-end
 ```
 
-> On some Docker Desktop installations Testcontainers cannot auto-detect the
-> daemon socket, so that one test skips locally. The container build and the
-> compose smoke test still exercise the same publish/consume path.
+The Maven Wrapper pins Maven 3.9.9 and its SHA-256 checksum.
 
 ---
 
 ## ✅ Verification Pipeline
 
-`mvn verify` (or `./mvnw verify`) runs, in order:
+`./mvnw verify` runs:
 
-1. **Maven Enforcer** – requires Java 21+ and Maven 3.9+.
-2. **Surefire** – unit, integration and functional tests, with one automatic retry for flaky infrastructure tests.
-3. **JaCoCo** – coverage report and quality gate (`target/site/jacoco`), requiring 80% line and branch coverage per class and for the bundle.
-4. **Checkstyle** – naming, imports, whitespace, Javadoc presence and style rules (`config/checkstyle/checkstyle.xml`).
-5. **PMD** – unused imports/locals/fields, `System.out` usage and empty control statements (`config/pmd/pmd-ruleset.xml`).
-6. **SpotBugs** – bytecode bug patterns with a curated exclusion filter (`config/spotbugs/spotbugs-exclude.xml`).
-7. **Javadoc** – API documentation generation with `doclint`.
-8. **Testcontainers** – real Kafka publisher/consumer verification on Docker-capable runners.
-9. **CodeQL, dependency review, Trivy and CycloneDX** – security and supply-chain checks in GitHub Actions.
-10. **Container build** – multi-stage image build and critical/high vulnerability gate.
-11. **Compose smoke test** – starts the full stack, runs `scripts/smoke-test.sh`, and stops it again in CI.
+1. **Maven Enforcer** – Java 21+ and Maven 3.9+, duplicate dependency ban.
+2. **Surefire** – all tests, no automatic retries, browser tag excluded.
+3. **JaCoCo** – coverage report and 80% line/branch gate per class and bundle.
+4. **Checkstyle** – production and test sources, Javadoc presence/style,
+   naming, imports, whitespace and bug-prone constructs.
+5. **PMD** – type-resolved rules for correctness, unused code, error-prone and
+   multithreading issues, including test sources.
+6. **SpotBugs** – bytecode analysis with narrow, class-specific exclusions.
+7. **Dependency analysis** – fails on used-but-undeclared dependencies.
+8. **Javadoc** – `doclint` with warnings treated as errors.
+9. **RAT** – Apache-2.0 license-header gate for Java sources.
+10. **CycloneDX SBOM** – generated at `package` for every build.
+11. **Reproducible build timestamp** – `project.build.outputTimestamp`.
 
-The same pipeline runs in GitHub Actions (`.github/workflows/ci.yml`) on every push and pull request, and uploads test, coverage, static-analysis, SBOM and Javadoc reports as build artifacts.
+CI adds, in separate pinned jobs:
+
+- OSV-Scanner over the CycloneDX SBOM and OWASP Dependency-Check
+  (`-Psecurity-scan`, fails at CVSS 7 with an explicit suppression file);
+- CodeQL, dependency review, Trivy container scan and image SBOM;
+- Semgrep, kubeconform, kube-linter, hadolint and shellcheck;
+- the Playwright dashboard test;
+- the Compose smoke test, always followed by `docker compose down -v`.
+
+The pipeline runs on every push and pull request and uploads test, coverage,
+static-analysis, SBOM and security reports as artifacts.

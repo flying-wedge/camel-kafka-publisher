@@ -9,6 +9,7 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+MANAGEMENT_URL="${MANAGEMENT_URL:-http://localhost:8081}"
 SMOKE_USER="${SMOKE_USER:-user}"
 SMOKE_PASS="${SMOKE_PASS:-user123}"
 SMOKE_TOPIC="${SMOKE_TOPIC:-events.orders}"
@@ -26,9 +27,9 @@ fail() {
     exit 1
 }
 
-log "waiting for readiness at ${BASE_URL} (timeout ${READY_TIMEOUT}s)"
+log "waiting for readiness at ${MANAGEMENT_URL} (timeout ${READY_TIMEOUT}s)"
 deadline=$((SECONDS + READY_TIMEOUT))
-until curl -fsS "${BASE_URL}/actuator/health/readiness" 2>/dev/null | grep -q '"status":"UP"'; do
+until curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null | grep -q '"status":"UP"'; do
     if (( SECONDS >= deadline )); then
         fail "readiness did not become UP within ${READY_TIMEOUT}s"
     fi
@@ -65,7 +66,8 @@ else
     log "kafka service not running in compose; skipping consume check"
 fi
 
-targets=$(docker run --rm --network "${NETWORK}" alpine:3.20 \
+targets=$(docker run --rm --network "${NETWORK}" \
+    alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc \
     wget -qO- http://camel-kafka-prometheus:9090/api/v1/targets 2>/dev/null || true)
 if [[ -n "${targets}" ]]; then
     grep -q '"health":"up"' <<<"${targets}" || fail "prometheus target is not up"

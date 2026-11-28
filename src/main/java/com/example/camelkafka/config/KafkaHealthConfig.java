@@ -1,21 +1,38 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.config;
 
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
-import org.springframework.boot.context.properties.bind.Bindable;
-import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
 
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Creates the shared Kafka {@link AdminClient} used by readiness health checks.
+ * Creates the shared Kafka {@link AdminClient} used by readiness health checks
+ * and the startup preflight.
  */
 @Configuration
+@EnableConfigurationProperties(KafkaClientProperties.class)
 public class KafkaHealthConfig {
 
     /** Request timeout for admin operations used by health checks. */
@@ -31,27 +48,22 @@ public class KafkaHealthConfig {
     }
 
     /**
-     * Creates the Kafka admin client using the security-related properties of
-     * the Camel producer, including SASL/TLS settings.
+     * Creates the Kafka admin client from the same typed properties that
+     * configure the Camel producer, including SASL/TLS settings.
      *
-     * <p>Only {@code security.*}, {@code sasl.*} and {@code ssl.*} entries are
-     * forwarded. Producer tuning such as compression or batching is irrelevant
-     * to the admin client and would otherwise be reported as an unknown config
-     * on every health check.</p>
+     * <p>Only transport-relevant entries are forwarded. Producer tuning such as
+     * compression, batching or idempotence is irrelevant to the admin client
+     * and would otherwise be reported as an unknown config on every health
+     * check.</p>
      *
-     * @param kafkaCamelConfig Kafka connection configuration
-     * @param environment Spring environment containing Camel Kafka properties
+     * @param clientProperties typed Camel Kafka client configuration
      * @return admin client closed when the application context shuts down
      */
     @Bean(destroyMethod = "close")
-    public AdminClient kafkaAdminClient(KafkaCamelConfig kafkaCamelConfig, Environment environment) {
-        Map<String, String> camelProperties = Binder.get(environment)
-                .bind("camel.component.kafka.additional-properties",
-                        Bindable.mapOf(String.class, String.class))
-                .orElse(Map.of());
-
-        Map<String, Object> properties = new HashMap<>(securityProperties(camelProperties));
-        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaCamelConfig.getKafkaBrokers());
+    public AdminClient kafkaAdminClient(KafkaClientProperties clientProperties) {
+        Map<String, Object> properties = new HashMap<>(
+                securityProperties(clientProperties.getAdditionalProperties()));
+        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, clientProperties.getBrokers());
         properties.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, ADMIN_REQUEST_TIMEOUT_MS);
         properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, ADMIN_REQUEST_TIMEOUT_MS);
         return AdminClient.create(properties);
@@ -65,6 +77,9 @@ public class KafkaHealthConfig {
      */
     static Map<String, String> securityProperties(Map<String, String> camelProperties) {
         Map<String, String> security = new HashMap<>();
+        if (camelProperties == null) {
+            return security;
+        }
         camelProperties.forEach((key, value) -> {
             String normalized = key.toLowerCase(Locale.ROOT);
             int separator = normalized.indexOf(PROPERTY_SEPARATOR);

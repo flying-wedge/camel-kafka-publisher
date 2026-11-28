@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.model;
 
 import com.example.camelkafka.api.AppStatus;
@@ -48,6 +65,14 @@ public class PublishResponse {
     @Schema(description = "End-to-end processing duration in milliseconds", example = "4")
     private Long durationMs;
 
+    /** Stable machine-readable error code for failed publications. */
+    @Schema(description = "Stable error code for failed publications", example = "delivery_failed")
+    private String errorCode;
+
+    /** Whether the event was suppressed as a duplicate idempotency key. */
+    @Schema(description = "Whether the event was suppressed as a duplicate")
+    private Boolean duplicate;
+
     /**
      * Creates an empty response for Jackson deserialization.
      */
@@ -87,6 +112,22 @@ public class PublishResponse {
      */
     public static PublishResponse failure(String correlationId, String topic, String eventType,
                                           String errorReason, Long durationMs) {
+        return failure(correlationId, topic, eventType, PublishErrorCode.DELIVERY_FAILED, errorReason, durationMs);
+    }
+
+    /**
+     * Creates a failed response with a stable error code.
+     *
+     * @param correlationId correlation identifier
+     * @param topic target Kafka topic
+     * @param eventType business event type
+     * @param errorCode stable machine-readable error code
+     * @param errorReason generic failure description
+     * @param durationMs processing duration in milliseconds
+     * @return populated failure response
+     */
+    public static PublishResponse failure(String correlationId, String topic, String eventType,
+                                          PublishErrorCode errorCode, String errorReason, Long durationMs) {
         PublishResponse response = new PublishResponse();
         response.setCorrelationId(correlationId);
         response.setStatus(AppStatus.FAILED);
@@ -95,6 +136,25 @@ public class PublishResponse {
         response.setEventType(eventType);
         response.setTimestamp(System.currentTimeMillis());
         response.setDurationMs(durationMs);
+        response.setErrorCode(errorCode.getCode());
+        response.setDuplicate(Boolean.FALSE);
+        return response;
+    }
+
+    /**
+     * Creates a success response for a duplicate suppressed by an idempotency
+     * key.
+     *
+     * @param correlationId correlation identifier of the retry
+     * @param topic target Kafka topic
+     * @param eventType business event type
+     * @param durationMs processing duration in milliseconds
+     * @return success response marked as a duplicate
+     */
+    public static PublishResponse duplicate(String correlationId, String topic, String eventType, Long durationMs) {
+        PublishResponse response = success(correlationId, topic, eventType, durationMs);
+        response.setMessage("Duplicate event suppressed by idempotency key");
+        response.setDuplicate(Boolean.TRUE);
         return response;
     }
 
@@ -222,5 +282,41 @@ public class PublishResponse {
      */
     public void setDurationMs(Long durationMs) {
         this.durationMs = durationMs;
+    }
+
+    /**
+     * Returns the stable error code.
+     *
+     * @return error code, or {@code null} on success
+     */
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    /**
+     * Sets the stable error code.
+     *
+     * @param errorCode error code
+     */
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
+    }
+
+    /**
+     * Returns whether the event was suppressed as a duplicate.
+     *
+     * @return {@code true} for duplicate suppression
+     */
+    public Boolean getDuplicate() {
+        return duplicate;
+    }
+
+    /**
+     * Sets the duplicate flag.
+     *
+     * @param duplicate whether the event was suppressed
+     */
+    public void setDuplicate(Boolean duplicate) {
+        this.duplicate = duplicate;
     }
 }

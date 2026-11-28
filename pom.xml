@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.5</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -18,10 +18,20 @@
 
     <properties>
         <java.version>21</java.version>
-        <camel.version>4.8.0</camel.version>
-        <logstash-logback-encoder.version>8.0</logstash-logback-encoder.version>
-        <springdoc.version>2.6.0</springdoc.version>
-        <testcontainers.version>1.21.3</testcontainers.version>
+        <!-- Reproducible builds: fixed timestamp instead of wall-clock time. -->
+        <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
+        <cyclonedx.version>2.9.3</cyclonedx.version>
+        <surefire.version>3.6.1</surefire.version>
+        <dependency-check.version>13.0.0</dependency-check.version>
+        <jackson2.version>2.21</jackson2.version>
+        <jackson2-databind.version>2.21.8</jackson2-databind.version>
+        <swagger-annotations.version>3.0.0</swagger-annotations.version>
+        <skipDockerTests>false</skipDockerTests>
+        <excludedGroups>browser</excludedGroups>
+        <camel.version>4.23.0</camel.version>
+        <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
         <jacoco.version>0.8.16</jacoco.version>
         <checkstyle.plugin.version>3.6.0</checkstyle.plugin.version>
         <checkstyle.version>10.12.4</checkstyle.version>
@@ -36,6 +46,14 @@
             <dependency>
                 <groupId>org.apache.camel.springboot</groupId>
                 <artifactId>camel-spring-boot-bom</artifactId>
+                <version>${camel.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- Apache Camel core BOM (direct core artifacts) -->
+            <dependency>
+                <groupId>org.apache.camel</groupId>
+                <artifactId>camel-bom</artifactId>
                 <version>${camel.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
@@ -55,6 +73,10 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-thymeleaf</artifactId>
         </dependency>
         <dependency>
@@ -71,6 +93,140 @@
             <optional>true</optional>
         </dependency>
 
+
+        <!--
+          Direct dependencies for classes used in this project. Declaring them
+          keeps `mvn dependency:analyze` clean under Spring Boot 4's modular
+          starters instead of relying on transitive classpath accidents.
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-health</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-resource-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-beans</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.annotation</groupId>
+            <artifactId>jakarta.annotation-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-core-model</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-kafka-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+            <version>${jackson2.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.swagger.core.v3</groupId>
+            <artifactId>swagger-annotations</artifactId>
+            <version>${swagger-annotations.version}</version>
+        </dependency>
+
+
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-support</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-util</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-core-engine</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.swagger.core.v3</groupId>
+            <artifactId>swagger-models</artifactId>
+            <version>${swagger-annotations.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-config</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson2-databind.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-core</artifactId>
+            <version>${jackson2-databind.version}</version>
+        </dependency>
+
         <!-- Apache Camel Starters -->
         <dependency>
             <groupId>org.apache.camel.springboot</groupId>
@@ -82,7 +238,7 @@
         </dependency>
         <dependency>
             <groupId>org.apache.camel.springboot</groupId>
-            <artifactId>camel-jackson-starter</artifactId>
+            <artifactId>camel-jackson3-starter</artifactId>
         </dependency>
         <dependency>
             <groupId>org.apache.camel.springboot</groupId>
@@ -93,6 +249,16 @@
         <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+
+        <!-- Optional OpenTelemetry tracing (enabled by the tracing profile) -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-otlp</artifactId>
         </dependency>
 
         <!-- Structured JSON logging (MDC, custom fields, stack traces) -->
@@ -116,13 +282,33 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-resttestclient</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-restclient</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.apache.camel</groupId>
-            <artifactId>camel-test-spring-junit5</artifactId>
+            <artifactId>camel-test-spring-junit6</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -131,19 +317,72 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-mock</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <version>${testcontainers.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.hamcrest</groupId>
+            <artifactId>hamcrest</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>kafka</artifactId>
+            <version>${testcontainers.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <version>${testcontainers.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>
             <version>1.18.3</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.microsoft.playwright</groupId>
+            <artifactId>playwright</artifactId>
+            <version>1.65.1</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -157,13 +396,18 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.2.5</version>
+                <version>${surefire.version}</version>
                 <configuration>
                     <!-- @{argLine} keeps the JaCoCo agent arguments injected by the jacoco plugin. -->
                     <argLine>@{argLine} -XX:+EnableDynamicAgentLoading -Dnet.bytebuddy.experimental=true</argLine>
-                    <!-- Retry a failed test once to absorb infrastructure flakiness, then fail the build. -->
-                    <rerunFailingTestsCount>1</rerunFailingTestsCount>
                     <forkedProcessTimeoutInSeconds>900</forkedProcessTimeoutInSeconds>
+                    <!-- Browser tests are opt-in; CI runs them in a dedicated job. -->
+                    <excludedGroups>${excludedGroups}</excludedGroups>
+                    <systemPropertyVariables>
+                        <!-- Docker is required by default; opt out locally with -DskipDockerTests=true. -->
+                        <skipDockerTests>${skipDockerTests}</skipDockerTests>
+                        <CI>${env.CI}</CI>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
 
@@ -239,6 +483,56 @@
                 </executions>
             </plugin>
 
+            <!-- Dependency hygiene: fail on used-but-undeclared dependencies. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <configuration>
+                    <failOnWarning>true</failOnWarning>
+                    <ignoreNonCompile>false</ignoreNonCompile>
+                    <!-- Starter POMs are aggregators; they are intentionally declared. -->
+                    <ignoredDependencies>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-web</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-security</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-oauth2-resource-server</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-thymeleaf</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-validation</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-actuator</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-configuration-processor</ignoredDependency>
+                        <ignoredDependency>org.apache.camel.springboot:camel-spring-boot-starter</ignoredDependency>
+                        <ignoredDependency>org.apache.camel.springboot:camel-kafka-starter</ignoredDependency>
+                        <ignoredDependency>org.apache.camel.springboot:camel-jackson3-starter</ignoredDependency>
+                        <ignoredDependency>org.apache.camel.springboot:camel-micrometer-starter</ignoredDependency>
+                        <ignoredDependency>io.micrometer:micrometer-registry-prometheus</ignoredDependency>
+                        <ignoredDependency>io.micrometer:micrometer-tracing-bridge-otel</ignoredDependency>
+                        <ignoredDependency>io.opentelemetry:opentelemetry-exporter-otlp</ignoredDependency>
+                        <ignoredDependency>net.logstash.logback:logstash-logback-encoder</ignoredDependency>
+                        <ignoredDependency>org.springdoc:springdoc-openapi-starter-webmvc-ui</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-starter-test</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-security-test</ignoredDependency>
+                        <ignoredDependency>org.springframework.boot:spring-boot-restclient</ignoredDependency>
+                        <!-- Camel API signatures reference these at compile time. -->
+                        <ignoredDependency>org.apache.camel:camel-util</ignoredDependency>
+                        <ignoredDependency>org.apache.camel:camel-support</ignoredDependency>
+                        <ignoredDependency>org.apache.camel:camel-core-engine</ignoredDependency>
+                        <ignoredDependency>com.fasterxml.jackson.core:jackson-databind</ignoredDependency>
+                        <ignoredDependency>com.fasterxml.jackson.core:jackson-core</ignoredDependency>
+                        <!-- Camel's starter auto-configuration references camel-mock at runtime. -->
+                        <ignoredDependency>org.apache.camel:camel-mock</ignoredDependency>
+                    </ignoredDependencies>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>dependency-analyze</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>analyze-only</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!-- Static analysis: Checkstyle -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -256,7 +550,7 @@
                     <consoleOutput>true</consoleOutput>
                     <failOnViolation>true</failOnViolation>
                     <violationSeverity>warning</violationSeverity>
-                    <includeTestSourceDirectory>false</includeTestSourceDirectory>
+                    <includeTestSourceDirectory>true</includeTestSourceDirectory>
                 </configuration>
                 <executions>
                     <execution>
@@ -291,10 +585,10 @@
                         <ruleset>config/pmd/pmd-ruleset.xml</ruleset>
                     </rulesets>
                     <pmdVersion>7.29.0</pmdVersion>
-                    <typeResolution>false</typeResolution>
+                    <typeResolution>true</typeResolution>
                     <failOnViolation>true</failOnViolation>
                     <printFailingErrors>true</printFailingErrors>
-                    <includeTests>false</includeTests>
+                    <includeTests>true</includeTests>
                     <targetJdk>21</targetJdk>
                 </configuration>
                 <executions>
@@ -312,7 +606,7 @@
             <plugin>
                 <groupId>com.github.spotbugs</groupId>
                 <artifactId>spotbugs-maven-plugin</artifactId>
-                <version>${spotbugs.plugin.version}</version>
+                <version>4.10.5.0</version>
                 <dependencies>
                     <!-- Newer ASM understands the class-file version of the JDK running the build. -->
                     <dependency>
@@ -367,7 +661,7 @@
                 <configuration>
                     <doclint>all</doclint>
                     <failOnError>true</failOnError>
-                    <failOnWarnings>false</failOnWarnings>
+                    <failOnWarnings>true</failOnWarnings>
                     <quiet>true</quiet>
                 </configuration>
                 <executions>
@@ -376,6 +670,69 @@
                         <phase>verify</phase>
                         <goals>
                             <goal>javadoc</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- CycloneDX SBOM, generated for every package build. -->
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+                <version>${cyclonedx.version}</version>
+                <executions>
+                    <execution>
+                        <id>cyclonedx-sbom</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>makeAggregateBom</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- License header gate (Apache-2.0 project). -->
+            <plugin>
+                <groupId>org.apache.rat</groupId>
+                <artifactId>apache-rat-plugin</artifactId>
+                <version>0.18</version>
+                <configuration>
+                    <excludeSubProjects>true</excludeSubProjects>
+                    <excludes>
+                        <exclude>target/**</exclude>
+                        <exclude>.git/**</exclude>
+                        <exclude>.github/**</exclude>
+                        <exclude>.mvn/**</exclude>
+                        <exclude>config/**</exclude>
+                        <exclude>deploy/**</exclude>
+                        <exclude>docs/**</exclude>
+                        <exclude>postman/**</exclude>
+                        <exclude>scripts/**</exclude>
+                        <exclude>src/main/resources/**</exclude>
+                        <exclude>src/test/resources/**</exclude>
+                        <exclude>**/*.md</exclude>
+                        <exclude>**/*.yml</exclude>
+                        <exclude>**/*.yaml</exclude>
+                        <exclude>**/*.json</exclude>
+                        <exclude>**/*.xml</exclude>
+                        <exclude>**/*.txt</exclude>
+                        <exclude>.gitignore</exclude>
+                        <exclude>.dockerignore</exclude>
+                        <exclude>.env.example</exclude>
+                        <exclude>Dockerfile</exclude>
+                        <exclude>Makefile</exclude>
+                        <exclude>mvnw</exclude>
+                        <exclude>mvnw.cmd</exclude>
+                        <exclude>LICENSE</exclude>
+                        <exclude>NOTICE</exclude>
+                    </excludes>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>rat-license-check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
                         </goals>
                     </execution>
                 </executions>
@@ -409,4 +766,40 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>security-scan</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.owasp</groupId>
+                        <artifactId>dependency-check-maven</artifactId>
+                        <version>${dependency-check.version}</version>
+                        <configuration>
+                            <failBuildOnCVSS>7.0</failBuildOnCVSS>
+                            <skipTestScope>false</skipTestScope>
+                            <suppressionFiles>
+                                <suppressionFile>config/dependency-check-suppressions.xml</suppressionFile>
+                            </suppressionFiles>
+                            <formats>
+                                <format>HTML</format>
+                                <format>JSON</format>
+                                <format>SARIF</format>
+                            </formats>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>dependency-check</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>check</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

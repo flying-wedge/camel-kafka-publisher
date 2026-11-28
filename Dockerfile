@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM maven:3.9.9-eclipse-temurin-21 AS build
+# Digest-pinned builder: maven:3.9.9-eclipse-temurin-21
+FROM maven:3.9.9-eclipse-temurin-21@sha256:3a4ab3276a087bf276f79cae96b1af04f53731bec53fb2e651aca79e4b10211e AS build
 WORKDIR /workspace
 
 COPY pom.xml .
@@ -9,7 +10,8 @@ COPY src ./src
 COPY config ./config
 RUN mvn -B -ntp -DskipTests package
 
-FROM eclipse-temurin:21-jre-jammy
+# Digest-pinned runtime: eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5
 WORKDIR /app
 
 ARG APP_VERSION=1.0.0-SNAPSHOT
@@ -18,15 +20,22 @@ LABEL org.opencontainers.image.title="camel-kafka-publisher" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-RUN groupadd --system app && useradd --system --gid app --home-dir /app app
-COPY --from=build /workspace/target/camel-kafka-publisher-1.0.0-SNAPSHOT.jar /app/app.jar
+# UID/GID 999 matches the Kubernetes securityContext (runAsUser/runAsGroup).
+RUN groupadd --system --gid 999 app \
+    && useradd --system --uid 999 --gid 999 --home-dir /app --shell /usr/sbin/nologin app \
+    && mkdir -p /app/data/dlq \
+    && chown -R 999:999 /app
 
-USER app
-EXPOSE 8080
+COPY --from=build /workspace/target/camel-kafka-publisher-*.jar /app/app.jar
 
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
+USER 999:999
+EXPOSE 8080 8081
 
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError"
+
+# Real readiness check on the dedicated management port, which the public
+# ingress never routes.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

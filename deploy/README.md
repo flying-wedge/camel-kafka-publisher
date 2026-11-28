@@ -8,9 +8,10 @@ Build the production image:
 docker build -t camel-kafka-publisher:1.0.0 .
 ```
 
-The image runs as a non-root user, uses the container-aware JVM memory defaults,
-exits on `OutOfMemoryError`, carries OCI labels and defines a `HEALTHCHECK`
-against the application port.
+The image runs as UID/GID 999, uses `MaxRAMPercentage=65`, exits on
+`OutOfMemoryError`, carries OCI labels and defines a `HEALTHCHECK` against
+`/actuator/health/readiness` on the management port 8081. Bases are pinned by
+digest; replace the image tag in Kubernetes with an immutable digest.
 
 ## Local stack
 
@@ -31,24 +32,27 @@ an event, consumes it from Kafka and verifies the Prometheus scrape target.
 Services:
 
 - App: `http://localhost:8080`
+- Management/Prometheus: `http://127.0.0.1:8081` (bound to loopback only)
+- Prometheus UI: `http://127.0.0.1:9090`
 - Kafka: `localhost:9092` from the host, `kafka:9092` inside the compose
   network. The broker exposes two listeners because a single advertised
   address cannot be valid both inside and outside the containers.
-- Prometheus: internal to the compose network; add a port-forward or a
-  temporary `ports` mapping if you need the UI locally.
 
 Kafka topics are created by the `kafka-init` service. The app uses
 `ALLOWED_TOPIC_PATTERN` to reject arbitrary topic names.
 
 ## Kubernetes
 
-1. Build and push the image, then update the image in
-   `deploy/kubernetes/deployment.yaml`.
-2. Edit `deploy/kubernetes/secret.example.yaml` with real credentials and Kafka
-   SASL settings, then apply it as `camel-kafka-secrets`.
+1. Build and push the image. Pin the immutable digest in
+   `deploy/kubernetes/deployment.yaml` (`image: ghcr.io/...@sha256:...`) and set
+   `checksum/config` to the ConfigMap hash in CI.
+2. Create `camel-kafka-secrets` from External Secrets, Sealed Secrets or a CSI
+   secret store. `secret.example.yaml` is a template only; never commit real
+   values.
 3. Update the host and TLS secret in `deploy/kubernetes/ingress.yaml`.
 4. Point `KAFKA_BROKERS` in `deploy/kubernetes/configmap.yaml` at your managed
-   Kafka bootstrap endpoint.
+   Kafka bootstrap endpoint and set `TRUSTED_PROXY_RANGES` to the ingress
+   CIDRs.
 5. Apply:
 
 ```bash
@@ -60,16 +64,38 @@ kubectl apply -k deploy/kubernetes
 The deployment runs the `prod` Spring profile, which:
 
 - disables Swagger UI and OpenAPI endpoints,
-- requires explicit admin/publisher credentials,
+- requires explicit, non-default admin/publisher credentials,
 - disables metric reset,
-- uses a Kafka DLQ topic,
-- exposes only health and Prometheus Actuator endpoints,
-- enables request rate limiting and strict topic validation.
+- uses a Kafka DLQ topic with a durable local fallback,
+- exposes health and Prometheus only on the dedicated management port 8081,
+- enables request rate limiting, login lockout and strict topic validation.
 
-Readiness includes an actual Kafka metadata check via `AdminClient`. Liveness
-only checks the application process. The deployment has CPU/memory limits,
-rolling updates with `maxUnavailable: 0`, a PDB, topology spreading and a
-NetworkPolicy.
+Readiness checks every Camel route plus cached Kafka metadata; liveness checks
+the process. The deployment uses UID/GID 999, a read-only root filesystem, a
+restricted Pod Security namespace, a 60-second termination grace period with a
+10-second preStop drain, CPU/memory limits, rolling updates with
+`maxUnavailable: 0`, a PDB, topology spreading, a PriorityClass and a
+NetworkPolicy. Kafka egress on 9092/9093/9094 and OTLP 4318 are explicitly
+allowed; kubelet probe source ranges are documented inline and should be
+narrowed to your node CIDRs.
+
+### Management port
+
+`/actuator/**` is **not** exposed by the ingress. Only the `http` service port
+(8080) is referenced there. Prometheus uses `deploy/kubernetes/servicemonitor.yaml`
+against the `management` port. Do not add an ingress path for `/actuator`.
+
+### Secrets
+
+Preferred options:
+
+1. External Secrets Operator syncing Vault/AWS/GCP/Azure secrets.
+2. Sealed Secrets with encrypted manifests committed.
+3. Cloud CSI secret-store driver.
+
+`SECURITY.md` and the residual-risk table in the main README describe accepted
+limitations (per-replica idempotency/lockout, local DLQ fallback, optional
+OIDC).
 
 ## Required secrets
 

@@ -17,6 +17,9 @@
         <property name="max" value="200"/>
     </module>
     <module name="JavadocPackage"/>
+    <module name="SuppressionFilter">
+        <property name="file" value="config/checkstyle/suppressions.xml"/>
+    </module>
     <module name="RegexpSingleline">
         <property name="format" value="\s+$"/>
         <property name="message" value="Trailing whitespace is not allowed."/>
@@ -55,5 +58,21 @@
             <property name="minLineCount" value="-1"/>
             <property name="allowMissingPropertyJavadoc" value="false"/>
         </module>
+        <module name="JavadocStyle"/>
+        <module name="NonEmptyAtclauseDescription"/>
+        <module name="AtclauseOrder">
+            <property name="tagOrder" value="@param, @return, @throws, @see, @since"/>
+        </module>
+
+        <module name="HideUtilityClassConstructor"/>
+        <module name="EqualsHashCode"/>
+        <module name="CovariantEquals"/>
+        <module name="StringLiteralEquality"/>
+        <module name="MissingSwitchDefault"/>
+        <module name="FallThrough"/>
+        <module name="IllegalInstantiation"/>
+        <module name="InnerAssignment"/>
+        <module name="SimplifyBooleanExpression"/>
+        <module name="SimplifyBooleanReturn"/>
     </module>
 </module>

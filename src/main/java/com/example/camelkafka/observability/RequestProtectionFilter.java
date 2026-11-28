@@ -1,6 +1,26 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.observability;
 
 import com.example.camelkafka.config.SecurityHardeningProperties;
+import com.example.camelkafka.security.ClientIpResolver;
+import com.example.camelkafka.security.SizeLimitingInputStream;
+import com.example.camelkafka.security.SizeLimitingRequestWrapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,6 +34,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -24,6 +45,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>This is a local safety net, not a replacement for an API gateway or
  * ingress rate limiter. Health probes are exempt so Kubernetes readiness does
  * not fail because of request throttling.</p>
+ *
+ * <p>Requests are always wrapped in a size-limiting stream, so a chunked body
+ * or a forged {@code Content-Length} cannot bypass the limit. Client identity
+ * is derived from the rightmost untrusted hop of the forwarding chain, and the
+ * per-client window cache is bounded without ever clearing all counters.</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
@@ -35,16 +61,18 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
     /** Response header carrying the remaining requests in the current window. */
     public static final String RATE_LIMIT_REMAINING_HEADER = "X-RateLimit-Remaining";
 
-    private static final Logger LOG = LoggerFactory.getLogger(RequestProtectionFilter.class);
-    private static final long WINDOW_MS = 60_000L;
-
     /**
      * Upper bound on tracked client windows. Without it, a flood of unique
      * source addresses in a single window would grow the map without limit.
      */
     public static final int MAX_TRACKED_CLIENTS = 10_000;
 
+    private static final Logger LOG = LoggerFactory.getLogger(RequestProtectionFilter.class);
+    private static final long WINDOW_MS = 60_000L;
+    private static final int EVICTION_BATCH = 64;
+
     private final SecurityHardeningProperties properties;
+    private final ClientIpResolver clientIpResolver;
     private final Map<String, ClientWindow> clients = new ConcurrentHashMap<>();
 
     /**
@@ -54,6 +82,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
      */
     public RequestProtectionFilter(SecurityHardeningProperties properties) {
         this.properties = properties;
+        this.clientIpResolver = new ClientIpResolver(properties.getTrustedProxyRanges());
     }
 
     /**
@@ -71,7 +100,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         long contentLength = request.getContentLengthLong();
         if (contentLength > properties.getMaxRequestBytes()) {
-            LOG.warn("request_rejected reason=payload_too_large contentLength={} limit={} path={}",
+            LOG.debug("request_rejected reason=payload_too_large contentLength={} limit={} path={}",
                     contentLength, properties.getMaxRequestBytes(), request.getRequestURI());
             response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
             return;
@@ -86,40 +115,78 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
                     String.valueOf(Math.max(0, properties.getMaxRequestsPerMinute() - used)));
 
             if (used > properties.getMaxRequestsPerMinute()) {
-                LOG.warn("request_rejected reason=rate_limit client={} path={}", client, request.getRequestURI());
+                LOG.debug("request_rejected reason=rate_limit client={} path={}", client, request.getRequestURI());
                 response.setHeader("Retry-After", "60");
                 response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), "Rate limit exceeded");
                 return;
             }
 
-            if (clients.size() > MAX_TRACKED_CLIENTS) {
-                evictStaleWindows();
-                if (clients.size() > MAX_TRACKED_CLIENTS) {
-                    // Fail open but bound memory: counters restart for all clients
-                    // until the current window ends. Protected by an upstream
-                    // gateway in production anyway.
-                    LOG.warn("rate_limit_windows_reset tracked={} limit={}",
-                            clients.size(), MAX_TRACKED_CLIENTS);
-                    clients.clear();
-                }
-            }
+            enforceClientCacheBound();
         }
 
-        filterChain.doFilter(request, response);
+        SizeLimitingRequestWrapper limited = new SizeLimitingRequestWrapper(
+                request, properties.getMaxRequestBytes());
+        try {
+            filterChain.doFilter(limited, response);
+        } catch (IOException | ServletException ex) {
+            if (isPayloadTooLarge(ex)) {
+                if (!response.isCommitted()) {
+                    LOG.debug("request_rejected reason=chunked_payload_too_large limit={} path={}",
+                            properties.getMaxRequestBytes(), request.getRequestURI());
+                    response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
+                    return;
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private boolean isPayloadTooLarge(Throwable failure) {
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 10) {
+            if (current instanceof SizeLimitingInputStream.PayloadTooLargeException) {
+                return true;
+            }
+            current = current.getCause();
+            depth++;
+        }
+        return false;
     }
 
     private String resolveClient(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (properties.isTrustForwardedFor() && forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",", 2)[0].trim();
-        }
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(request.getRemoteAddr(),
+                request.getHeader(ClientIpResolver.FORWARDED_FOR_HEADER));
     }
 
     private ClientWindow currentWindow(String client) {
         long windowId = System.currentTimeMillis() / WINDOW_MS;
         return clients.compute(client, (key, existing) ->
                 existing != null && existing.windowId == windowId ? existing : new ClientWindow(windowId));
+    }
+
+    private void enforceClientCacheBound() {
+        if (clients.size() <= MAX_TRACKED_CLIENTS) {
+            return;
+        }
+        evictStaleWindows();
+        int remaining = clients.size() - MAX_TRACKED_CLIENTS;
+        if (remaining <= 0) {
+            return;
+        }
+        // Evict a bounded batch of arbitrary entries. Never clear the whole
+        // map: that would let an attacker reset every counter in one burst.
+        Iterator<Map.Entry<String, ClientWindow>> iterator = clients.entrySet().iterator();
+        int evicted = 0;
+        while (iterator.hasNext() && evicted < Math.min(remaining, EVICTION_BATCH)) {
+            iterator.next();
+            iterator.remove();
+            evicted++;
+        }
+        if (evicted > 0) {
+            LOG.debug("rate_limit_windows_evicted evicted={} tracked={} limit={}",
+                    evicted, clients.size(), MAX_TRACKED_CLIENTS);
+        }
     }
 
     private void evictStaleWindows() {

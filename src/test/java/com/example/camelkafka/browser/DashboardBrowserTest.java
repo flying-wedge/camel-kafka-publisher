@@ -1,0 +1,87 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.example.camelkafka.browser;
+
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Playwright;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.TestPropertySource;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Browser-level smoke test for the dashboard, its JavaScript and the CSP.
+ *
+ * <p>Tagged {@code browser} and excluded from the default build. CI installs
+ * Chromium and runs it with {@code -DexcludedGroups= -Dgroups=browser}.</p>
+ */
+@Tag("browser")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = {
+        "management.server.port=",
+        "camel.component.kafka.brokers=localhost:9092",
+        "app.kafka.default-topic=events.general"
+})
+@DisplayName("Browser Test - admin dashboard")
+class DashboardBrowserTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Test
+    @DisplayName("Logs in, renders charts and produces no CSP or JavaScript errors")
+    void dashboardWorksInARealBrowser() {
+        List<String> errors = new CopyOnWriteArrayList<>();
+        try (Playwright playwright = Playwright.create();
+             Browser browser = playwright.chromium().launch(
+                     new BrowserType.LaunchOptions().setHeadless(true))) {
+            Page page = browser.newPage();
+            page.onConsoleMessage(message -> {
+                if ("error".equals(message.type())) {
+                    errors.add(message.text());
+                }
+            });
+            page.onPageError(error -> errors.add(error));
+
+            String baseUrl = "http://localhost:" + port;
+            page.navigate(baseUrl + "/login");
+            page.fill("#username", "admin");
+            page.fill("#password", "admin123");
+            page.click("button[type=submit]");
+            page.waitForURL("**/admin/dashboard");
+
+            assertThat(page.title()).contains("Admin Dashboard");
+            assertThat(page.locator("#kpiTotalProcessed").isVisible()).isTrue();
+            assertThat(page.locator("#eventsByTypeChart").isVisible()).isTrue();
+
+            // The dashboard's own polling must complete without breaking CSP.
+            page.waitForTimeout(1500L);
+            assertThat(errors).noneMatch(error -> error.contains("Content Security Policy"));
+            assertThat(errors).noneMatch(error -> error.contains("Refused to"));
+        }
+    }
+}

@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.config.KafkaCamelConfig;
@@ -9,12 +26,14 @@ import com.example.camelkafka.model.DashboardMetrics;
 import com.example.camelkafka.observability.ObservabilityMetrics;
 import com.example.camelkafka.observability.ObservabilityService;
 import com.example.camelkafka.observability.ObservabilitySnapshot;
+import com.example.camelkafka.security.LoginAttemptService;
+import com.example.camelkafka.security.SecurityAuditLogger;
 import com.example.camelkafka.service.MessageMetricsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -36,17 +55,24 @@ class AdminSecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private MessageMetricsService metricsService;
 
-    @MockBean
+    @MockitoBean
     private KafkaCamelConfig kafkaCamelConfig;
 
-    @MockBean
+    @MockitoBean
     private ObservabilityService observabilityService;
 
-    @MockBean
+    @MockitoBean
     private ObservabilityMetrics observabilityMetrics;
+
+    @MockitoBean
+    private LoginAttemptService loginAttemptService;
+
+    @MockitoBean
+    private SecurityAuditLogger securityAuditLogger;
+
 
     @BeforeEach
     void setUp() {

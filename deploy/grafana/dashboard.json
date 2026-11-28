@@ -1,0 +1,74 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Successful publishes (rate)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(camel_kafka_messages_succeeded_total[5m]))", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Failed publishes (rate)",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "sum(rate(camel_kafka_messages_failed_total[5m]))", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "DLQ fallback (5m)",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "increase(camel_kafka_dlq_fallback_total[5m])", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "DLQ lost (5m)",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "increase(camel_kafka_dlq_lost_total[5m])", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Publish latency p50/p95/p99",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(camel_kafka_publish_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(camel_kafka_publish_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(camel_kafka_publish_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p99", "refId": "C" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP requests by status",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        { "expr": "sum(rate(http_requests_total[5m])) by (status)", "legendFormat": "{{status}}", "refId": "A" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "JVM heap and threads",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 14 },
+      "targets": [
+        { "expr": "jvm_memory_used_bytes{area=\"heap\"}", "legendFormat": "heap used", "refId": "A" },
+        { "expr": "jvm_threads_live_threads", "legendFormat": "live threads", "refId": "B" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Login failures and lockouts",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 14 },
+      "targets": [
+        { "expr": "sum(rate(security_login_failures_total[5m]))", "legendFormat": "failures", "refId": "A" },
+        { "expr": "sum(rate(security_login_lockouts_total[5m]))", "legendFormat": "lockouts", "refId": "B" }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["camel", "kafka", "slo"],
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Camel Kafka Publisher SLO",
+  "uid": "camel-kafka-publisher",
+  "version": 1
+}

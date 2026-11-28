@@ -4,133 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Login - Camel Kafka Middleware</title>
-    <style>
-        :root {
-            --bg-color: #0f172a;
-            --card-bg: #1e293b;
-            --primary: #3b82f6;
-            --primary-hover: #2563eb;
-            --text-color: #f8fafc;
-            --text-muted: #94a3b8;
-            --border-color: #334155;
-            --danger: #ef4444;
-            --success: #22c55e;
-        }
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-        }
-        body {
-            background-color: var(--bg-color);
-            color: var(--text-color);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            padding: 1rem;
-        }
-        .login-card {
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 2.5rem;
-            width: 100%;
-            max-width: 420px;
-            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
-        }
-        .header {
-            text-align: center;
-            margin-bottom: 2rem;
-        }
-        .header .logo {
-            font-size: 2.5rem;
-            margin-bottom: 0.5rem;
-        }
-        .header h1 {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--text-color);
-        }
-        .header p {
-            color: var(--text-muted);
-            font-size: 0.875rem;
-            margin-top: 0.25rem;
-        }
-        .alert {
-            padding: 0.75rem 1rem;
-            border-radius: 8px;
-            font-size: 0.875rem;
-            margin-bottom: 1.5rem;
-        }
-        .alert-error {
-            background-color: rgba(239, 68, 68, 0.15);
-            border: 1px solid var(--danger);
-            color: #fca5a5;
-        }
-        .alert-success {
-            background-color: rgba(34, 197, 94, 0.15);
-            border: 1px solid var(--success);
-            color: #86efac;
-        }
-        .form-group {
-            margin-bottom: 1.25rem;
-        }
-        .form-group label {
-            display: block;
-            font-size: 0.875rem;
-            font-weight: 500;
-            margin-bottom: 0.5rem;
-            color: var(--text-muted);
-        }
-        .form-group input {
-            width: 100%;
-            padding: 0.75rem 1rem;
-            background-color: #0f172a;
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            color: var(--text-color);
-            font-size: 1rem;
-            outline: none;
-            transition: border-color 0.2s;
-        }
-        .form-group input:focus {
-            border-color: var(--primary);
-        }
-        .btn-submit {
-            width: 100%;
-            padding: 0.75rem 1rem;
-            background-color: var(--primary);
-            color: white;
-            border: none;
-            border-radius: 8px;
-            font-size: 1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background-color 0.2s;
-            margin-top: 0.5rem;
-        }
-        .btn-submit:hover {
-            background-color: var(--primary-hover);
-        }
-        .credentials-hint {
-            margin-top: 1.5rem;
-            padding: 0.75rem;
-            background-color: #0f172a;
-            border: 1px dashed var(--border-color);
-            border-radius: 8px;
-            font-size: 0.8125rem;
-            color: var(--text-muted);
-            line-height: 1.4;
-        }
-        .credentials-hint code {
-            color: #38bdf8;
-            background: rgba(56, 189, 248, 0.1);
-            padding: 0.1rem 0.3rem;
-            border-radius: 4px;
-        }
-    </style>
+    <link rel="stylesheet" href="/css/login.css">
 </head>
 <body>
     <div class="login-card">
@@ -142,6 +16,9 @@
 
         <div th:if="${param.error}" class="alert alert-error">
             Invalid admin credentials. Please verify username and password.
+        </div>
+        <div th:if="${param.locked}" class="alert alert-error">
+            Too many failed sign-in attempts. This account or address is temporarily locked.
         </div>
         <div th:if="${param.logout}" class="alert alert-success">
             You have been securely signed out.
@@ -159,10 +36,11 @@
             <button type="submit" class="btn-submit">Sign In to Dashboard</button>
         </form>
 
-        <div class="credentials-hint">
-            <strong>Default Credentials:</strong><br>
-            • Admin: <code>admin</code> / <code>admin123</code> (Full Metrics & Admin UI access)<br>
-            • User: <code>user</code> / <code>user123</code> (API Publisher access only)
+        <div th:if="${showCredentialHint}" class="credentials-hint">
+            <strong>Local development credentials:</strong><br>
+            • Admin: <code>admin</code> / <code>admin123</code> (Full Metrics &amp; Admin UI access)<br>
+            • User: <code>user</code> / <code>user123</code> (API Publisher access only)<br>
+            <em>These defaults exist only in the local profile and are never used in production.</em>
         </div>
     </div>
 </body>

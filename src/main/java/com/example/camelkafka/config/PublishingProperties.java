@@ -1,9 +1,27 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.config;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -14,19 +32,27 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "app.publishing")
 public class PublishingProperties {
 
+    /** Default Kafka topic allowlist; strict and quote-free. */
+    public static final String DEFAULT_TOPIC_PATTERN = "^[A-Za-z0-9._-]{1,249}$";
+
     /** Regex that a target Kafka topic must fully match. */
     @NotBlank
-    private String allowedTopicPattern = ".*";
+    @Pattern(regexp = ".+")
+    private String allowedTopicPattern = DEFAULT_TOPIC_PATTERN;
 
     /** Maximum number of events accepted in one batch request. */
     @Min(1)
     @Max(1000)
     private int maxBatchSize = 100;
 
-    /** Maximum number of Camel redeliveries before the DLQ route is invoked. */
+    /**
+     * Maximum number of Camel redeliveries before the DLQ route is invoked.
+     * The default is zero so one failed publish cannot multiply the Kafka
+     * delivery timeout beyond the ingress proxy budget.
+     */
     @Min(0)
     @Max(100)
-    private int maxRedeliveries = 3;
+    private int maxRedeliveries;
 
     /** Initial redelivery delay in milliseconds. */
     @Min(0)
@@ -35,6 +61,30 @@ public class PublishingProperties {
     /** Multiplier applied to the redelivery delay after each attempt. */
     @DecimalMin("1.0")
     private double redeliveryBackoffMultiplier = 2.0;
+
+    /** Maximum wall-clock time one batch request may spend publishing. */
+    @Min(1000)
+    @Max(300_000)
+    private long maxBatchDurationMs = 45_000L;
+
+    /** Maximum concurrent synchronous publishes across all request threads. */
+    @Min(1)
+    @Max(1000)
+    private int maxConcurrentPublishes = 16;
+
+    /** Consecutive delivery failures that open the circuit breaker. */
+    @Min(1)
+    @Max(1000)
+    private int circuitFailureThreshold = 5;
+
+    /** Time the circuit breaker stays open before allowing a probe. */
+    @Min(1000)
+    private long circuitOpenMs = 30_000L;
+
+    /** Time to wait for a bulkhead permit before failing fast. */
+    @Min(0)
+    @Max(10_000)
+    private long bulkheadWaitMs = 0L;
 
     /**
      * Creates default publishing limits for Spring's binder.
@@ -131,5 +181,95 @@ public class PublishingProperties {
      */
     public void setRedeliveryBackoffMultiplier(double redeliveryBackoffMultiplier) {
         this.redeliveryBackoffMultiplier = redeliveryBackoffMultiplier;
+    }
+
+    /**
+     * Returns the maximum wall-clock budget for one batch.
+     *
+     * @return budget in milliseconds
+     */
+    public long getMaxBatchDurationMs() {
+        return maxBatchDurationMs;
+    }
+
+    /**
+     * Sets the maximum wall-clock budget for one batch.
+     *
+     * @param maxBatchDurationMs budget in milliseconds
+     */
+    public void setMaxBatchDurationMs(long maxBatchDurationMs) {
+        this.maxBatchDurationMs = maxBatchDurationMs;
+    }
+
+    /**
+     * Returns the publish concurrency limit.
+     *
+     * @return maximum concurrent publishes
+     */
+    public int getMaxConcurrentPublishes() {
+        return maxConcurrentPublishes;
+    }
+
+    /**
+     * Sets the publish concurrency limit.
+     *
+     * @param maxConcurrentPublishes maximum concurrent publishes
+     */
+    public void setMaxConcurrentPublishes(int maxConcurrentPublishes) {
+        this.maxConcurrentPublishes = maxConcurrentPublishes;
+    }
+
+    /**
+     * Returns the circuit-breaker failure threshold.
+     *
+     * @return consecutive failures required to open the circuit
+     */
+    public int getCircuitFailureThreshold() {
+        return circuitFailureThreshold;
+    }
+
+    /**
+     * Sets the circuit-breaker failure threshold.
+     *
+     * @param circuitFailureThreshold consecutive failures required to open the circuit
+     */
+    public void setCircuitFailureThreshold(int circuitFailureThreshold) {
+        this.circuitFailureThreshold = circuitFailureThreshold;
+    }
+
+    /**
+     * Returns how long the circuit stays open.
+     *
+     * @return open duration in milliseconds
+     */
+    public long getCircuitOpenMs() {
+        return circuitOpenMs;
+    }
+
+    /**
+     * Sets how long the circuit stays open.
+     *
+     * @param circuitOpenMs open duration in milliseconds
+     */
+    public void setCircuitOpenMs(long circuitOpenMs) {
+        this.circuitOpenMs = circuitOpenMs;
+    }
+
+    /**
+     * Returns the bulkhead permit wait time.
+     *
+     * @return wait time in milliseconds
+     */
+    public long getBulkheadWaitMs() {
+        return bulkheadWaitMs;
+    }
+
+    /**
+     * Sets the bulkhead permit wait time.
+     *
+     * @param bulkheadWaitMs wait time in milliseconds
+     */
+    public void setBulkheadWaitMs(long bulkheadWaitMs) {
+        this.bulkheadWaitMs = bulkheadWaitMs;
     }
 }

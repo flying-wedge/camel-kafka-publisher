@@ -1,0 +1,6 @@
+# Default owners for everything in this repository.
+* @your-org/platform-security
+/.github/workflows/ @your-org/platform-security
+/deploy/ @your-org/platform-security
+/Dockerfile @your-org/platform-security
+/SECURITY.md @your-org/platform-security

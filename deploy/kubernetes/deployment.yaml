@@ -5,6 +5,7 @@ metadata:
   namespace: camel-kafka
   labels:
     app.kubernetes.io/name: camel-kafka-publisher
+    app.kubernetes.io/component: publisher
 spec:
   replicas: 2
   revisionHistoryLimit: 3
@@ -20,19 +21,27 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: camel-kafka-publisher
+        app.kubernetes.io/component: publisher
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: /actuator/prometheus
-        prometheus.io/port: "8080"
+        prometheus.io/port: "8081"
+        # Roll pods when the ConfigMap changes. Replace with the hash produced
+        # by your CI pipeline (for example `sha256sum deploy/kubernetes/configmap.yaml`).
+        checksum/config: "replace-with-config-hash"
     spec:
       serviceAccountName: camel-kafka-publisher
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 40
+      priorityClassName: platform-critical
+      # Longer than the 35 s Spring graceful-shutdown timeout and 30 s Kafka
+      # delivery timeout, so in-flight sends can finish.
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
+        # Matches UID/GID 999 created in the Dockerfile.
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
@@ -44,11 +53,15 @@ spec:
               app.kubernetes.io/name: camel-kafka-publisher
       containers:
         - name: app
-          image: ghcr.io/your-org/camel-kafka-publisher:1.0.0
+          # Replace the tag with an immutable digest before deploying, for
+          # example ghcr.io/your-org/camel-kafka-publisher@sha256:<64 hex>.
+          image: ghcr.io/your-org/camel-kafka-publisher@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
+            - name: management
+              containerPort: 8081
           envFrom:
             - configMapRef:
                 name: camel-kafka-config
@@ -69,30 +82,37 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            # Durable fallback for dead letters when Kafka itself is down.
+            - name: data
+              mountPath: /app/data
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             failureThreshold: 30
             periodSeconds: 2
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: http
+              port: management
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 2
           lifecycle:
             preStop:
               exec:
-                command: ["sh", "-c", "sleep 5"]
+                # Give the load balancer time to stop sending traffic, then
+                # let Spring's graceful shutdown drain in-flight sends.
+                command: ["sh", "-c", "sleep 10"]
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: data
           emptyDir: {}

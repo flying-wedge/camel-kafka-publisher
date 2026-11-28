@@ -6,6 +6,11 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 1m
     nginx.ingress.kubernetes.io/limit-rps: "50"
+    # Application timeouts sit below these proxy timeouts.
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "55"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "55"
+    nginx.ingress.kubernetes.io/proxy-next-upstream: "error timeout http_502 http_503 http_504"
 spec:
   ingressClassName: nginx
   tls:
@@ -16,6 +21,8 @@ spec:
     - host: events.example.com
       http:
         paths:
+          # Only the application port is exposed. /actuator and the management
+          # port are intentionally absent from this ingress.
           - path: /
             pathType: Prefix
             backend:

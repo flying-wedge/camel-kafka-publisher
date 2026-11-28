@@ -11,6 +11,7 @@ spec:
     - Ingress
     - Egress
   ingress:
+    # Public application traffic from the ingress controller.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -18,13 +19,28 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # Metrics scraping and management access from the monitoring namespace.
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
       ports:
         - protocol: TCP
+          port: 8081
+    # Kubelet probes originate from node addresses, not pods. Restrict this to
+    # the cluster's node/pod CIDRs; adjust the ranges to your installation.
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
           port: 8080
+        - protocol: TCP
+          port: 8081
   egress:
     - to:
         - namespaceSelector: {}
@@ -33,6 +49,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    # Managed Kafka over SASL_SSL (9093/9094) and plaintext for local clusters.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -40,3 +57,15 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 9094
+    # Optional OTLP trace export.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 4318

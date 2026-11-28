@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.observability.CspNonceFilter;
@@ -8,7 +25,7 @@ import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -19,7 +36,9 @@ import java.util.List;
 import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -69,6 +88,7 @@ class AdminUiIntegrationTest {
         assertThat(nonce).isNotBlank();
         assertThat(policy).contains("script-src 'self' 'nonce-" + nonce + "'");
         assertThat(policy).doesNotContain("script-src 'self' 'unsafe-inline'");
+        assertThat(policy).contains("style-src 'self'").doesNotContain("style-src 'self' 'unsafe-inline'");
 
         List<String> scriptSources = document.select("script[src]").stream()
                 .map(element -> element.attr("src"))
@@ -106,6 +126,8 @@ class AdminUiIntegrationTest {
         assertThat(html).contains("2.5");
         assertThat(html).contains("events.general");
         assertThat(html).contains("localhost:9092");
+        assertThat(html).doesNotContain("innerHTML");
+        assertThat(document.select("[style]")).isEmpty();
     }
 
     @Test
@@ -116,6 +138,30 @@ class AdminUiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(DASHBOARD_TITLE)));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    @DisplayName("Browser API rejects a state-changing request without a CSRF token")
+    void browserApiRejectsMissingCsrf() throws Exception {
+        mockMvc.perform(post("/admin/api/metrics/reset"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    @DisplayName("Browser API accepts a state-changing request with a CSRF token")
+    void browserApiAcceptsCsrf() throws Exception {
+        mockMvc.perform(post("/admin/api/metrics/reset").with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(username = "user", roles = "USER")
+    @DisplayName("A publishing user cannot use the browser admin API")
+    void browserApiRequiresAdmin() throws Exception {
+        mockMvc.perform(post("/admin/api/metrics/reset").with(csrf()))
+                .andExpect(status().isForbidden());
     }
 
     @Test

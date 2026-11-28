@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - serviceaccount.yaml
+  - priorityclass.yaml
   - configmap.yaml
   - deployment.yaml
   - service.yaml
@@ -10,3 +11,5 @@ resources:
   - hpa.yaml
   - pdb.yaml
   - networkpolicy.yaml
+  - servicemonitor.yaml
+  - podmonitor.yaml
