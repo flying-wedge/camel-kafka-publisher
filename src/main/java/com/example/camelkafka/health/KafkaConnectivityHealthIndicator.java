@@ -83,10 +83,18 @@ public class KafkaConnectivityHealthIndicator implements HealthIndicator {
         if (cached != null && cacheMs > 0 && now - cachedAt < cacheMs) {
             return cached;
         }
-        Health fresh = probe();
-        cachedHealth = fresh;
-        cachedAt = now;
-        return fresh;
+        synchronized (this) {
+            now = System.currentTimeMillis();
+            if (cachedHealth != null && cacheMs > 0 && now - cachedAt < cacheMs) {
+                return cachedHealth;
+            }
+            Health fresh = probe();
+            // Timestamp after the probe so the TTL starts when the result
+            // became available, not when the (slow) check began.
+            cachedHealth = fresh;
+            cachedAt = System.currentTimeMillis();
+            return fresh;
+        }
     }
 
     private Health probe() {

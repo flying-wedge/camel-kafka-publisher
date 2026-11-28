@@ -27,6 +27,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -34,8 +35,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -69,20 +75,30 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
 
     private static final Logger LOG = LoggerFactory.getLogger(RequestProtectionFilter.class);
     private static final long WINDOW_MS = 60_000L;
-    private static final int EVICTION_BATCH = 64;
 
     private final SecurityHardeningProperties properties;
     private final ClientIpResolver clientIpResolver;
     private final Map<String, ClientWindow> clients = new ConcurrentHashMap<>();
 
     /**
-     * Creates the request-protection filter.
+     * Creates the filter for direct construction with a local resolver.
      *
      * @param properties externalized limits
      */
     public RequestProtectionFilter(SecurityHardeningProperties properties) {
+        this(properties, new ClientIpResolver(properties.getTrustedProxyRanges()));
+    }
+
+    /**
+     * Creates the filter with the shared trusted-proxy resolver.
+     *
+     * @param properties externalized limits
+     * @param clientIpResolver shared client-address resolver
+     */
+    @Autowired
+    public RequestProtectionFilter(SecurityHardeningProperties properties, ClientIpResolver clientIpResolver) {
         this.properties = properties;
-        this.clientIpResolver = new ClientIpResolver(properties.getTrustedProxyRanges());
+        this.clientIpResolver = clientIpResolver;
     }
 
     /**
@@ -121,14 +137,14 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
                 return;
             }
 
-            enforceClientCacheBound();
+            enforceClientCacheBound(client);
         }
 
         SizeLimitingRequestWrapper limited = new SizeLimitingRequestWrapper(
                 request, properties.getMaxRequestBytes());
         try {
             filterChain.doFilter(limited, response);
-        } catch (IOException | ServletException ex) {
+        } catch (IOException | ServletException | RuntimeException ex) {
             if (isPayloadTooLarge(ex)) {
                 if (!response.isCommitted()) {
                     LOG.debug("request_rejected reason=chunked_payload_too_large limit={} path={}",
@@ -142,14 +158,13 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
     }
 
     private boolean isPayloadTooLarge(Throwable failure) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         Throwable current = failure;
-        int depth = 0;
-        while (current != null && depth < 10) {
+        while (current != null && visited.add(current)) {
             if (current instanceof SizeLimitingInputStream.PayloadTooLargeException) {
                 return true;
             }
             current = current.getCause();
-            depth++;
         }
         return false;
     }
@@ -160,38 +175,55 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
     }
 
     private ClientWindow currentWindow(String client) {
-        long windowId = System.currentTimeMillis() / WINDOW_MS;
-        return clients.compute(client, (key, existing) ->
-                existing != null && existing.windowId == windowId ? existing : new ClientWindow(windowId));
+        long now = System.currentTimeMillis();
+        long windowId = now / WINDOW_MS;
+        return clients.compute(client, (key, existing) -> {
+            if (existing != null && existing.windowId == windowId) {
+                existing.touch(now);
+                return existing;
+            }
+            return new ClientWindow(windowId);
+        });
     }
 
-    private void enforceClientCacheBound() {
-        if (clients.size() <= MAX_TRACKED_CLIENTS) {
+    /**
+     * Evicts stale windows first, then the least recently used windows, in a
+     * deterministic order. The window belonging to the current request is
+     * never evicted, so a saturated cache cannot reset the caller's counter.
+     *
+     * @param protectedClient client key of the current request
+     */
+    private void enforceClientCacheBound(String protectedClient) {
+        int overflow = clients.size() - MAX_TRACKED_CLIENTS;
+        if (overflow <= 0) {
             return;
         }
-        evictStaleWindows();
-        int remaining = clients.size() - MAX_TRACKED_CLIENTS;
-        if (remaining <= 0) {
-            return;
-        }
-        // Evict a bounded batch of arbitrary entries. Never clear the whole
-        // map: that would let an attacker reset every counter in one burst.
-        Iterator<Map.Entry<String, ClientWindow>> iterator = clients.entrySet().iterator();
+        long currentWindow = System.currentTimeMillis() / WINDOW_MS;
+        Comparator<Map.Entry<String, ClientWindow>> order = Comparator
+                .comparingLong((Map.Entry<String, ClientWindow> entry) ->
+                        entry.getValue().windowId < currentWindow ? 0L : 1L)
+                .thenComparingLong(entry -> entry.getValue().lastAccess)
+                .thenComparing(Map.Entry::getKey);
+        List<Map.Entry<String, ClientWindow>> candidates = new ArrayList<>();
+        clients.forEach((key, window) -> {
+            if (!key.equals(protectedClient)) {
+                candidates.add(Map.entry(key, window));
+            }
+        });
+        candidates.sort(order);
         int evicted = 0;
-        while (iterator.hasNext() && evicted < Math.min(remaining, EVICTION_BATCH)) {
-            iterator.next();
-            iterator.remove();
-            evicted++;
+        for (Map.Entry<String, ClientWindow> candidate : candidates) {
+            if (evicted >= overflow) {
+                break;
+            }
+            if (clients.remove(candidate.getKey(), candidate.getValue())) {
+                evicted++;
+            }
         }
         if (evicted > 0) {
             LOG.debug("rate_limit_windows_evicted evicted={} tracked={} limit={}",
                     evicted, clients.size(), MAX_TRACKED_CLIENTS);
         }
-    }
-
-    private void evictStaleWindows() {
-        long currentWindow = System.currentTimeMillis() / WINDOW_MS;
-        clients.entrySet().removeIf(entry -> entry.getValue().windowId < currentWindow);
     }
 
     private boolean isExempt(String path) {
@@ -202,9 +234,16 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
 
         private final long windowId;
         private final AtomicInteger count = new AtomicInteger();
+        @SuppressWarnings("PMD.UnusedPrivateField")
+        private volatile long lastAccess;
 
         private ClientWindow(long windowId) {
             this.windowId = windowId;
+            this.lastAccess = System.currentTimeMillis();
+        }
+
+        private void touch(long now) {
+            lastAccess = now;
         }
     }
 }

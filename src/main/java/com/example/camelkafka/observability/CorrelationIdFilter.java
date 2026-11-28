@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
  * Camel MDC propagation is enabled.</p>
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 5)
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
     /** Request and response header carrying the correlation identifier. */
@@ -69,7 +69,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
      */
     public static final Pattern ALLOWED_CORRELATION_ID = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
 
-    /** Metric label used when no handler pattern is available. */
+    /** Canonical metric label used when no handler pattern is available. */
     public static final String UNMATCHED_URI = "/other";
 
     private static final Logger LOG = LoggerFactory.getLogger(CorrelationIdFilter.class);

@@ -21,9 +21,11 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
+
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * Externalized limits and retry settings for event publishing.
@@ -35,9 +37,15 @@ public class PublishingProperties {
     /** Default Kafka topic allowlist; strict and quote-free. */
     public static final String DEFAULT_TOPIC_PATTERN = "^[A-Za-z0-9._-]{1,249}$";
 
+    /** Maximum accepted length of a configured topic regex. */
+    public static final int MAX_TOPIC_PATTERN_LENGTH = 512;
+
+    /** Detects nested repetition that can backtrack catastrophically. */
+    private static final Pattern NESTED_QUANTIFIER = Pattern.compile(
+            "\\([^()]*[+*][^()]*\\)[+*]|\\([^()]*\\{[^}]*\\}[^()]*\\)[+*]");
+
     /** Regex that a target Kafka topic must fully match. */
     @NotBlank
-    @Pattern(regexp = ".+")
     private String allowedTopicPattern = DEFAULT_TOPIC_PATTERN;
 
     /** Maximum number of events accepted in one batch request. */
@@ -103,11 +111,30 @@ public class PublishingProperties {
     }
 
     /**
-     * Sets the topic allowlist regex.
+     * Sets the topic allowlist regex after validating it at binding time.
      *
      * @param allowedTopicPattern allowed topic pattern
+     * @throws IllegalArgumentException when the pattern is blank, oversized,
+     *         syntactically invalid or uses nested repetition
      */
     public void setAllowedTopicPattern(String allowedTopicPattern) {
+        if (allowedTopicPattern == null || allowedTopicPattern.isBlank()) {
+            throw new IllegalArgumentException("app.publishing.allowed-topic-pattern must not be blank");
+        }
+        if (allowedTopicPattern.length() > MAX_TOPIC_PATTERN_LENGTH) {
+            throw new IllegalArgumentException("app.publishing.allowed-topic-pattern must be at most "
+                    + MAX_TOPIC_PATTERN_LENGTH + " characters");
+        }
+        try {
+            Pattern.compile(allowedTopicPattern);
+        } catch (PatternSyntaxException ex) {
+            throw new IllegalArgumentException("app.publishing.allowed-topic-pattern is not a valid regex: "
+                    + ex.getDescription(), ex);
+        }
+        if (NESTED_QUANTIFIER.matcher(allowedTopicPattern).find()) {
+            throw new IllegalArgumentException(
+                    "app.publishing.allowed-topic-pattern must not use nested quantifiers");
+        }
         this.allowedTopicPattern = allowedTopicPattern;
     }
 

@@ -41,9 +41,6 @@ import java.util.List;
 @ConfigurationProperties(prefix = "app.security")
 public class SecurityProperties {
 
-    /** Username shipped by older local-development configurations. */
-    public static final String LEGACY_ADMIN_USERNAME = "admin";
-
     /** Password shipped by older local-development configurations. */
     public static final String LEGACY_ADMIN_PASSWORD = "admin123";
 

@@ -18,10 +18,12 @@
 package com.example.camelkafka.security;
 
 import com.example.camelkafka.api.ApiPaths;
+import com.example.camelkafka.config.SecurityHardeningProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -37,6 +39,10 @@ import java.io.IOException;
  * locked identity never reaches the password encoder. A lockout returns HTTP
  * 429 with a {@code Retry-After} header; the login page renders a dedicated
  * message for browsers.</p>
+ *
+ * <p>Form parameters are read by the servlet container, outside the
+ * size-limiting body wrapper, so an oversized form body is rejected from its
+ * declared {@code Content-Length} before any parameter is parsed.</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
@@ -45,23 +51,44 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
     /** Query parameter indicating a locked account. */
     public static final String LOCKED_PARAMETER = "locked";
 
+    /** Form content type whose parameters are decoded by the servlet container. */
+    private static final String FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+
     private final LoginAttemptService attempts;
     private final ClientIpResolver clientIpResolver;
     private final SecurityAuditLogger audit;
+    private final long maxRequestBytes;
 
     /**
-     * Creates the filter.
+     * Creates the filter with the shared client-address resolver.
      *
      * @param attempts login attempt tracker
-     * @param hardening trusted proxy ranges
+     * @param clientIpResolver shared trusted-proxy aware resolver
+     * @param audit audit logger
+     * @param hardening externalized request limits
+     */
+    @Autowired
+    public LoginThrottleFilter(LoginAttemptService attempts,
+                               ClientIpResolver clientIpResolver,
+                               SecurityAuditLogger audit,
+                               SecurityHardeningProperties hardening) {
+        this.attempts = attempts;
+        this.clientIpResolver = clientIpResolver;
+        this.audit = audit;
+        this.maxRequestBytes = hardening.getMaxRequestBytes();
+    }
+
+    /**
+     * Creates the filter for direct construction with externalized limits.
+     *
+     * @param attempts login attempt tracker
+     * @param hardening externalized request limits
      * @param audit audit logger
      */
     public LoginThrottleFilter(LoginAttemptService attempts,
-                               com.example.camelkafka.config.SecurityHardeningProperties hardening,
+                               SecurityHardeningProperties hardening,
                                SecurityAuditLogger audit) {
-        this.attempts = attempts;
-        this.clientIpResolver = new ClientIpResolver(hardening.getTrustedProxyRanges());
-        this.audit = audit;
+        this(attempts, new ClientIpResolver(hardening.getTrustedProxyRanges()), audit, hardening);
     }
 
     /**
@@ -78,6 +105,10 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         if (ApiPaths.LOGIN.equals(request.getServletPath()) && "POST".equalsIgnoreCase(request.getMethod())) {
+            if (isFormEncoded(request) && request.getContentLengthLong() > maxRequestBytes) {
+                response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
+                return;
+            }
             String username = request.getParameter("username");
             String client = clientIpResolver.resolve(request.getRemoteAddr(),
                     request.getHeader(ClientIpResolver.FORWARDED_FOR_HEADER));
@@ -96,10 +127,13 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    private boolean isFormEncoded(HttpServletRequest request) {
+        String contentType = request.getContentType();
+        return contentType != null && contentType.contains(FORM_CONTENT_TYPE);
+    }
+
     private boolean isBrowser(HttpServletRequest request) {
         String accept = request.getHeader("Accept");
-        String contentType = request.getContentType();
-        return (accept != null && accept.contains("text/html"))
-                || (contentType != null && contentType.contains("application/x-www-form-urlencoded"));
+        return (accept != null && accept.contains("text/html")) || isFormEncoded(request);
     }
 }

@@ -38,7 +38,7 @@ import java.util.Base64;
  * without enabling {@code script-src 'unsafe-inline'}.</p>
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 8)
 public class CspNonceFilter extends OncePerRequestFilter {
     /** Request attribute carrying the nonce for Thymeleaf rendering. */
     public static final String NONCE_ATTRIBUTE = "cspNonce";
