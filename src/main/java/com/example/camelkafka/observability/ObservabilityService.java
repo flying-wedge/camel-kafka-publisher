@@ -19,12 +19,13 @@ package com.example.camelkafka.observability;
 
 import com.example.camelkafka.api.AppStatus;
 import com.example.camelkafka.config.KafkaCamelConfig;
+import com.example.camelkafka.config.ObservabilityProperties;
 import com.example.camelkafka.model.DashboardMetrics;
 import com.example.camelkafka.service.MessageMetricsService;
 import org.apache.camel.CamelContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -84,20 +85,22 @@ public class ObservabilityService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ObservabilityService.class);
 
+    /** Resolved once for the life of the JVM; never resolved per snapshot. */
+    private static final String HOST_NAME = resolveHostOnce();
+
     private final Environment environment;
     private final CamelContext camelContext;
     private final KafkaCamelConfig kafkaCamelConfig;
     private final MessageMetricsService messageMetricsService;
     private final ObservabilityMetrics observabilityMetrics;
 
-    @Value("${app.observability.snapshot-cache-ms:1000}")
     private long snapshotCacheMs;
 
     private volatile ObservabilitySnapshot cachedSnapshot;
     private volatile long cachedAt;
 
     /**
-     * Creates the service with the collaborators required for a snapshot.
+     * Creates the service with default cache settings for direct construction.
      *
      * @param environment Spring environment used for application metadata
      * @param camelContext the running Camel context
@@ -110,11 +113,33 @@ public class ObservabilityService {
                                 KafkaCamelConfig kafkaCamelConfig,
                                 MessageMetricsService messageMetricsService,
                                 ObservabilityMetrics observabilityMetrics) {
+        this(environment, camelContext, kafkaCamelConfig, messageMetricsService,
+                observabilityMetrics, new ObservabilityProperties());
+    }
+
+    /**
+     * Creates the service with externally configured cache settings.
+     *
+     * @param environment Spring environment used for application metadata
+     * @param camelContext the running Camel context
+     * @param kafkaCamelConfig Kafka configuration holder
+     * @param messageMetricsService message processing metrics
+     * @param observabilityMetrics HTTP request metrics
+     * @param properties typed observability settings
+     */
+    @Autowired
+    public ObservabilityService(Environment environment,
+                                CamelContext camelContext,
+                                KafkaCamelConfig kafkaCamelConfig,
+                                MessageMetricsService messageMetricsService,
+                                ObservabilityMetrics observabilityMetrics,
+                                ObservabilityProperties properties) {
         this.environment = environment;
         this.camelContext = camelContext;
         this.kafkaCamelConfig = kafkaCamelConfig;
         this.messageMetricsService = messageMetricsService;
         this.observabilityMetrics = observabilityMetrics;
+        this.snapshotCacheMs = properties.getSnapshotCacheMs();
     }
 
     /**
@@ -150,7 +175,7 @@ public class ObservabilityService {
         snapshot.setEnvironment(environmentLabel());
         snapshot.setJavaVersion(System.getProperty("java.version", "unknown"));
         snapshot.setOs(System.getProperty("os.name", "unknown") + " " + System.getProperty("os.version", ""));
-        snapshot.setHost(resolveHost());
+        snapshot.setHost(HOST_NAME);
         snapshot.setAvailableProcessors(Runtime.getRuntime().availableProcessors());
 
         collectRuntime(snapshot);
@@ -254,10 +279,18 @@ public class ObservabilityService {
         return components;
     }
 
-    private String resolveHost() {
+    /**
+     * Resolves the local host name once at startup and caches it for the life of
+     * the service. Name resolution can block, so it is never done per snapshot.
+     *
+     * @return resolved host name, or {@code unknown} when it cannot be determined
+     */
+    private static String resolveHostOnce() {
         try {
-            return InetAddress.getLocalHost().getHostName();
-        } catch (UnknownHostException ex) {
+            String host = InetAddress.getLocalHost().getHostName();
+            return host == null || host.isBlank() ? "unknown" : host;
+        } catch (UnknownHostException | SecurityException ex) {
+            LOG.warn("observability_host_unavailable reason={}", ex.getMessage());
             return "unknown";
         }
     }

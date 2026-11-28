@@ -19,12 +19,20 @@ package com.example.camelkafka.config;
 
 import com.example.camelkafka.api.ApiPaths;
 import com.example.camelkafka.api.ApiRoles;
+import com.example.camelkafka.security.ApiAuthenticationThrottleFilter;
+import com.example.camelkafka.security.ClientIpResolver;
+import com.example.camelkafka.security.LoginAttemptService;
+import com.example.camelkafka.security.ScopedAuthenticationDetailsSource;
+import com.example.camelkafka.security.SecurityAuditLogger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -35,13 +43,20 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
-import org.springframework.http.HttpStatus;
+import org.springframework.util.StringUtils;
+
+import java.util.List;
 
 /**
  * Configures two separate security boundaries:
@@ -57,19 +72,33 @@ import org.springframework.http.HttpStatus;
  * <p>Administration endpoints require {@code ROLE_ADMIN}; event publishing is
  * available to both administrators and regular users. The browser API accepts
  * the session cookie and a CSRF token, so the dashboard never needs to send
- * machine credentials from JavaScript.</p>
+ * machine credentials from JavaScript. Basic API credentials get an
+ * independent lockout namespace so they cannot lock a dashboard account.</p>
  */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({SecurityProperties.class, SecurityHardeningProperties.class,
-        OidcProperties.class})
+@Import(ApplicationPropertiesConfig.class)
 public class SecurityConfig {
 
     private static final Logger LOG = LoggerFactory.getLogger(SecurityConfig.class);
 
+    /** Custom response headers emitted by both filter chains. */
+    private static final HeaderWriter CUSTOM_HEADERS = (request, response) -> {
+        response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+        response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+        response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    };
+
+    /** Environment profile in which API documentation must not be public. */
+    private static final String PRODUCTION_PROFILE = "prod";
+
     private final SecurityProperties securityProperties;
     private final OidcProperties oidcProperties;
+
+    /** Lazily initialized so enabling OIDC never performs network I/O at startup. */
+    private volatile JwtDecoder jwtDecoder;
 
     /**
      * Creates the security configuration.
@@ -93,6 +122,19 @@ public class SecurityConfig {
     }
 
     /**
+     * Exposes one trusted-proxy resolver for the authentication listener and
+     * every request-protection filter, so the same address is used to record
+     * failures and to check lockouts.
+     *
+     * @param properties hardening properties holding trusted proxy CIDRs
+     * @return shared client-address resolver
+     */
+    @Bean
+    public ClientIpResolver clientIpResolver(SecurityHardeningProperties properties) {
+        return new ClientIpResolver(properties.getTrustedProxyRanges());
+    }
+
+    /**
      * Creates the configured users used by form login and HTTP Basic.
      *
      * @param passwordEncoder encoder used to hash the configured passwords
@@ -111,13 +153,27 @@ public class SecurityConfig {
     /**
      * Machine API chain: stateless, HTTP Basic or OIDC, no CSRF.
      *
+     * <p>The collaborators are looked up optionally so a narrow MVC slice that
+     * imports only this configuration can still build the chain. In the full
+     * application every collaborator is present and the Basic throttle is
+     * installed.</p>
+     *
      * @param http Spring Security HTTP builder
+     * @param attempts login-attempt tracker used by the API brute-force gate
+     * @param clientIpResolver shared trusted-proxy aware client resolver
+     * @param audit audit logger
+     * @param detailsSource details source preserving the forwarded chain and scope
      * @return API security filter chain
      * @throws Exception if the filter chain cannot be built
      */
     @Bean
     @Order(1)
-    public SecurityFilterChain apiSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
+                                                      ObjectProvider<LoginAttemptService> attempts,
+                                                      ObjectProvider<ClientIpResolver> clientIpResolver,
+                                                      ObjectProvider<SecurityAuditLogger> audit,
+                                                      ObjectProvider<ScopedAuthenticationDetailsSource> detailsSource)
+            throws Exception {
         http
                 .securityMatcher(ApiPaths.API_ALL)
                 .csrf(csrf -> csrf.disable())
@@ -131,11 +187,26 @@ public class SecurityConfig {
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .headers(this::applySecurityHeaders);
 
+        LoginAttemptService attemptService = attempts.getIfAvailable();
+        ClientIpResolver resolver = clientIpResolver.getIfAvailable();
+        SecurityAuditLogger auditLogger = audit.getIfAvailable();
+        if (attemptService != null && resolver != null && auditLogger != null) {
+            http.addFilterBefore(
+                    new ApiAuthenticationThrottleFilter(attemptService, resolver, auditLogger),
+                    BasicAuthenticationFilter.class);
+        }
+
         if (oidcProperties.isEnabled()) {
             http.oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt
+                    .decoder(jwtDecoder())
                     .jwtAuthenticationConverter(jwtAuthenticationConverter())));
         } else {
-            http.httpBasic(Customizer.withDefaults());
+            ScopedAuthenticationDetailsSource source = detailsSource.getIfAvailable();
+            if (source == null) {
+                http.httpBasic(Customizer.withDefaults());
+            } else {
+                http.httpBasic(basic -> basic.authenticationDetailsSource(source));
+            }
         }
 
         LOG.info("security_api_chain_configured oidcEnabled={} paths={}", oidcProperties.isEnabled(),
@@ -147,56 +218,90 @@ public class SecurityConfig {
      * Browser chain: session cookies, form login and CSRF protection.
      *
      * @param http Spring Security HTTP builder
+     * @param detailsSource details source preserving the forwarded chain and scope
+     * @param environment environment used to decide whether docs may be public
      * @return browser security filter chain
      * @throws Exception if the filter chain cannot be built
      */
     @Bean
     @Order(2)
-    public SecurityFilterChain browserSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain browserSecurityFilterChain(HttpSecurity http,
+                                                          ObjectProvider<ScopedAuthenticationDetailsSource> detailsSource,
+                                                          Environment environment) throws Exception {
+        ScopedAuthenticationDetailsSource source = detailsSource.getIfAvailable();
         http
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(ApiPaths.LOGIN, ApiPaths.ERROR, ApiPaths.FAVICON,
-                                ApiPaths.CSS_ALL, ApiPaths.JS_ALL, ApiPaths.WEBJARS_ALL,
-                                ApiPaths.SWAGGER_UI, ApiPaths.SWAGGER_UI_ALL,
-                                ApiPaths.API_DOCS, ApiPaths.API_DOCS_ALL, ApiPaths.API_DOCS_YAML,
-                                ApiPaths.ACTUATOR_ALL).permitAll()
-                        .requestMatchers(ApiPaths.ADMIN_BROWSER_API_ALL).hasRole(ApiRoles.ADMIN)
-                        .requestMatchers(ApiPaths.ADMIN_ALL).hasRole(ApiRoles.ADMIN)
-                        .anyRequest().authenticated())
-                .formLogin(form -> form
-                        .loginPage(ApiPaths.LOGIN)
-                        .defaultSuccessUrl(ApiPaths.ADMIN_DASHBOARD, true)
-                        .failureUrl(ApiPaths.LOGIN_ERROR)
-                        .permitAll())
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(ApiPaths.LOGIN, ApiPaths.ERROR, ApiPaths.FAVICON,
+                                    ApiPaths.CSS_ALL, ApiPaths.JS_ALL, ApiPaths.WEBJARS_ALL,
+                                    ApiPaths.ACTUATOR_ALL).permitAll();
+                    if (!List.of(environment.getActiveProfiles()).contains(PRODUCTION_PROFILE)) {
+                        // Swagger/OpenAPI is a development aid, never public in production.
+                        auth.requestMatchers(ApiPaths.SWAGGER_UI, ApiPaths.SWAGGER_UI_ALL,
+                                ApiPaths.API_DOCS, ApiPaths.API_DOCS_ALL,
+                                ApiPaths.API_DOCS_YAML).permitAll();
+                    }
+                    auth.requestMatchers(ApiPaths.ADMIN_BROWSER_API_ALL).hasRole(ApiRoles.ADMIN)
+                            .requestMatchers(ApiPaths.ADMIN_ALL).hasRole(ApiRoles.ADMIN)
+                            .anyRequest().authenticated();
+                })
+                .formLogin(form -> {
+                    form.loginPage(ApiPaths.LOGIN)
+                            .defaultSuccessUrl(ApiPaths.ADMIN_DASHBOARD, true)
+                            .failureUrl(ApiPaths.LOGIN_ERROR);
+                    if (source != null) {
+                        form.authenticationDetailsSource(source);
+                    }
+                    form.permitAll();
+                })
                 .logout(logout -> logout
                         .logoutUrl(ApiPaths.LOGOUT)
                         .logoutSuccessUrl(ApiPaths.LOGIN_LOGOUT)
                         .permitAll())
                 .headers(this::applySecurityHeaders);
 
-        LOG.info("security_browser_chain_configured adminPaths={} browserApi={} csrf=enabled",
-                ApiPaths.ADMIN_ALL, ApiPaths.ADMIN_BROWSER_API_ALL);
+        LOG.info("security_browser_chain_configured adminPaths={} browserApi={} csrf=enabled docsOpen={}",
+                ApiPaths.ADMIN_ALL, ApiPaths.ADMIN_BROWSER_API_ALL,
+                !List.of(environment.getActiveProfiles()).contains(PRODUCTION_PROFILE));
         return http.build();
     }
 
-    private void applySecurityHeaders(org.springframework.security.config.annotation.web.configurers.HeadersConfigurer<HttpSecurity> headers) {
+    private void applySecurityHeaders(
+            org.springframework.security.config.annotation.web.configurers.HeadersConfigurer<HttpSecurity> headers) {
         headers
                 .frameOptions(frame -> frame.deny())
                 .referrerPolicy(referrer -> referrer
                         .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
-                .addHeaderWriter((request, response) -> {
-                    response.setHeader("Permissions-Policy",
-                            "camera=(), microphone=(), geolocation=(), payment=()");
-                    response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-                    response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-                    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-                });
+                .addHeaderWriter(CUSTOM_HEADERS);
+    }
+
+    private JwtDecoder jwtDecoder() {
+        return token -> resolvedJwtDecoder().decode(token);
+    }
+
+    private JwtDecoder resolvedJwtDecoder() {
+        JwtDecoder current = jwtDecoder;
+        if (current != null) {
+            return current;
+        }
+        synchronized (this) {
+            if (jwtDecoder == null) {
+                String jwkSetUri = oidcProperties.getJwkSetUri();
+                jwtDecoder = StringUtils.hasText(jwkSetUri)
+                        ? NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build()
+                        : JwtDecoders.fromIssuerLocation(oidcProperties.getIssuerUri());
+            }
+            return jwtDecoder;
+        }
     }
 
     private JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
-        authorities.setAuthoritiesClaimName(oidcProperties.getAuthoritiesClaim());
-        authorities.setAuthorityPrefix(oidcProperties.getAuthorityPrefix());
+        String claim = StringUtils.hasText(oidcProperties.getAuthoritiesClaim())
+                ? oidcProperties.getAuthoritiesClaim() : "scope";
+        String prefix = oidcProperties.getAuthorityPrefix() == null
+                ? "SCOPE_" : oidcProperties.getAuthorityPrefix();
+        authorities.setAuthoritiesClaimName(claim);
+        authorities.setAuthorityPrefix(prefix);
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(authorities);
         return converter;

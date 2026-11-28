@@ -19,7 +19,6 @@ package com.example.camelkafka.config;
 
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -32,7 +31,6 @@ import java.util.Map;
  * and the startup preflight.
  */
 @Configuration
-@EnableConfigurationProperties(KafkaClientProperties.class)
 public class KafkaHealthConfig {
 
     /** Request timeout for admin operations used by health checks. */

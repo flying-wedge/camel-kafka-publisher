@@ -24,24 +24,36 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Tracks failed form-login attempts per username and per client address.
+ * Tracks failed login attempts per username and per client address.
  *
  * <p>After the configured number of failures inside the counting window, both
- * keys are locked for a configurable duration. The maps are bounded, and stale
- * entries are evicted one at a time so an attacker cannot reset every counter
- * with a single burst of unique usernames.</p>
+ * keys are locked for a configurable duration. Browser and machine-API state
+ * live in separate key namespaces so Basic failures cannot lock a dashboard
+ * user, while both boundaries still get independent brute-force protection.</p>
+ *
+ * <p>The map is bounded by evicting only unlocked entries, in a deterministic
+ * order: expired windows and idle addresses first, then the least recently
+ * used unlocked identities. Lockouts are never evicted, and the bound is
+ * enforced after the new failure has been recorded.</p>
  */
 @Component
 public class LoginAttemptService {
 
     /** Maximum number of tracked username or address entries. */
     public static final int MAX_TRACKED_IDENTITIES = 20_000;
+
+    /** Namespace for session-authenticated dashboard logins. */
+    public static final String SCOPE_BROWSER = "browser";
+
+    /** Namespace for stateless HTTP Basic machine-API logins. */
+    public static final String SCOPE_API = "api";
 
     /** Micrometer counter for failed logins. */
     public static final String METRIC_LOGIN_FAILURES = "security.login.failures";
@@ -66,67 +78,116 @@ public class LoginAttemptService {
     public LoginAttemptService(SecurityHardeningProperties properties, MeterRegistry meterRegistry) {
         this.properties = properties;
         this.failureCounter = Counter.builder(METRIC_LOGIN_FAILURES)
-                .description("Failed form-login attempts").register(meterRegistry);
+                .description("Failed login attempts").register(meterRegistry);
         this.lockoutCounter = Counter.builder(METRIC_LOGIN_LOCKOUTS)
-                .description("Form-login lockouts applied").register(meterRegistry);
+                .description("Login lockouts applied").register(meterRegistry);
     }
 
     /**
-     * Records a failed login for a username and client address.
+     * Records a failed browser login for a username and client address.
      *
      * @param username attempted username, may be blank
      * @param clientAddress resolved client address
      */
     public void recordFailure(String username, String clientAddress) {
-        long now = System.currentTimeMillis();
-        failureCounter.increment();
-        register(usernameKey(username), now);
-        register(addressKey(clientAddress), now);
+        recordFailure(SCOPE_BROWSER, username, clientAddress);
     }
 
     /**
-     * Clears failure state after a successful login.
+     * Records a failed login in the given namespace.
+     *
+     * @param scope lockout namespace, see {@link #SCOPE_BROWSER} and {@link #SCOPE_API}
+     * @param username attempted username, may be blank
+     * @param clientAddress resolved client address
+     */
+    public void recordFailure(String scope, String username, String clientAddress) {
+        long now = System.currentTimeMillis();
+        failureCounter.increment();
+        register(scopeKey(scope, usernameKey(username)), now);
+        register(scopeKey(scope, addressKey(clientAddress)), now);
+        enforceBound(now);
+    }
+
+    /**
+     * Clears browser failure state after a successful login.
      *
      * @param username authenticated username
      * @param clientAddress resolved client address
      */
     public void recordSuccess(String username, String clientAddress) {
-        attempts.remove(usernameKey(username));
-        attempts.remove(addressKey(clientAddress));
+        recordSuccess(SCOPE_BROWSER, username, clientAddress);
     }
 
     /**
-     * Returns whether a username or address is currently locked.
+     * Clears failure state in the given namespace after a successful login.
+     *
+     * @param scope lockout namespace
+     * @param username authenticated username
+     * @param clientAddress resolved client address
+     */
+    public void recordSuccess(String scope, String username, String clientAddress) {
+        attempts.remove(scopeKey(scope, usernameKey(username)));
+        attempts.remove(scopeKey(scope, addressKey(clientAddress)));
+    }
+
+    /**
+     * Returns whether a browser username or address is currently locked.
      *
      * @param username attempted username
      * @param clientAddress resolved client address
      * @return {@code true} when login must be refused without checking credentials
      */
     public boolean isLocked(String username, String clientAddress) {
-        long now = System.currentTimeMillis();
-        return isLocked(usernameKey(username), now) || isLocked(addressKey(clientAddress), now);
+        return isLocked(SCOPE_BROWSER, username, clientAddress);
     }
 
     /**
-     * Returns the remaining lockout time.
+     * Returns whether a username or address is locked in the given namespace.
+     *
+     * @param scope lockout namespace
+     * @param username attempted username
+     * @param clientAddress resolved client address
+     * @return {@code true} when authentication must be refused
+     */
+    public boolean isLocked(String scope, String username, String clientAddress) {
+        long now = System.currentTimeMillis();
+        return isLocked(scopeKey(scope, usernameKey(username)), now)
+                || isLocked(scopeKey(scope, addressKey(clientAddress)), now);
+    }
+
+    /**
+     * Returns the remaining browser lockout time.
      *
      * @param username attempted username
      * @param clientAddress resolved client address
      * @return remaining lockout in seconds, or {@code 0}
      */
     public long retryAfterSeconds(String username, String clientAddress) {
+        return retryAfterSeconds(SCOPE_BROWSER, username, clientAddress);
+    }
+
+    /**
+     * Returns the remaining lockout time in the given namespace.
+     *
+     * @param scope lockout namespace
+     * @param username attempted username
+     * @param clientAddress resolved client address
+     * @return remaining lockout in seconds, or {@code 0}
+     */
+    public long retryAfterSeconds(String scope, String username, String clientAddress) {
         long now = System.currentTimeMillis();
-        long until = Math.max(lockUntil(usernameKey(username)), lockUntil(addressKey(clientAddress)));
+        long until = Math.max(lockUntil(scopeKey(scope, usernameKey(username)), now),
+                lockUntil(scopeKey(scope, addressKey(clientAddress)), now));
         return until > now ? Math.max(1L, (until - now) / 1000L) : 0L;
     }
 
     private void register(String key, long now) {
-        enforceBound();
         attempts.compute(key, (ignored, existing) -> {
             Attempt attempt = existing;
             if (attempt == null || now - attempt.windowStart > properties.getLoginAttemptWindowMs()) {
                 attempt = new Attempt(now);
             }
+            attempt.lastAccess = now;
             attempt.failures++;
             if (attempt.failures >= properties.getLoginMaxAttempts()) {
                 attempt.lockedUntil = now + properties.getLoginLockoutMs();
@@ -139,32 +200,91 @@ public class LoginAttemptService {
     }
 
     private boolean isLocked(String key, long now) {
-        Attempt attempt = attempts.get(key);
+        Attempt attempt = attempts.computeIfPresent(key, (ignored, value) -> {
+            value.lastAccess = now;
+            return value;
+        });
         return attempt != null && attempt.lockedUntil > now;
     }
 
-    private long lockUntil(String key) {
-        Attempt attempt = attempts.get(key);
+    private long lockUntil(String key, long now) {
+        Attempt attempt = attempts.computeIfPresent(key, (ignored, value) -> {
+            value.lastAccess = now;
+            return value;
+        });
         return attempt == null ? 0L : attempt.lockedUntil;
     }
 
-    private void enforceBound() {
-        if (attempts.size() <= MAX_TRACKED_IDENTITIES) {
+    /**
+     * Evicts only unlocked identities. Expired windows go first, then the least
+     * recently used entries; ties are broken by key so the result is stable.
+     */
+    private void enforceBound(long now) {
+        int overflow = attempts.size() - MAX_TRACKED_IDENTITIES;
+        if (overflow <= 0) {
             return;
         }
-        long now = System.currentTimeMillis();
-        attempts.entrySet().removeIf(entry -> entry.getValue().lockedUntil <= now
-                && now - entry.getValue().windowStart > properties.getLoginAttemptWindowMs());
-        if (attempts.size() <= MAX_TRACKED_IDENTITIES) {
-            return;
-        }
-        Iterator<String> iterator = attempts.keySet().iterator();
+        long windowMs = properties.getLoginAttemptWindowMs();
+        // Keep only the worst `overflow` candidates instead of sorting the
+        // whole map: eviction is O(n) per insertion and stays deterministic.
+        List<Map.Entry<String, Attempt>> worst = new ArrayList<>(Math.min(overflow, 64));
+        attempts.forEach((key, attempt) -> {
+            if (attempt.lockedUntil > now) {
+                return;
+            }
+            Map.Entry<String, Attempt> candidate = Map.entry(key, attempt);
+            int position = worst.size();
+            for (int index = 0; index < worst.size(); index++) {
+                if (isWorse(candidate, worst.get(index), now, windowMs)) {
+                    position = index;
+                    break;
+                }
+            }
+            if (position < overflow) {
+                worst.add(Math.min(position, worst.size()), candidate);
+                if (worst.size() > overflow) {
+                    worst.remove(worst.size() - 1);
+                }
+            }
+        });
         int evicted = 0;
-        while (iterator.hasNext() && evicted < 64) {
-            iterator.next();
-            iterator.remove();
-            evicted++;
+        for (Map.Entry<String, Attempt> candidate : worst) {
+            if (attempts.remove(candidate.getKey(), candidate.getValue())) {
+                evicted++;
+            }
         }
+        if (evicted > 0) {
+            LOG.debug("security_identities_evicted evicted={} tracked={} limit={}",
+                    evicted, attempts.size(), MAX_TRACKED_IDENTITIES);
+        }
+    }
+
+    /**
+     * Ranks eviction candidates: expired windows first, then the least recently
+     * used entries, with the key as a stable tie-breaker.
+     *
+     * @param left first candidate
+     * @param right second candidate
+     * @param now current time in milliseconds
+     * @param windowMs counting-window duration
+     * @return whether {@code left} should be evicted before {@code right}
+     */
+    private static boolean isWorse(Map.Entry<String, Attempt> left,
+                                   Map.Entry<String, Attempt> right,
+                                   long now, long windowMs) {
+        boolean leftExpired = now - left.getValue().lastAccess > windowMs;
+        boolean rightExpired = now - right.getValue().lastAccess > windowMs;
+        if (leftExpired != rightExpired) {
+            return leftExpired;
+        }
+        if (left.getValue().lastAccess != right.getValue().lastAccess) {
+            return left.getValue().lastAccess < right.getValue().lastAccess;
+        }
+        return left.getKey().compareTo(right.getKey()) < 0;
+    }
+
+    private static String scopeKey(String scope, String identity) {
+        return (scope == null || scope.isBlank() ? SCOPE_BROWSER : scope) + ":" + identity;
     }
 
     private static String usernameKey(String username) {
@@ -178,11 +298,14 @@ public class LoginAttemptService {
     private static final class Attempt {
 
         private final long windowStart;
+        @SuppressWarnings("PMD.UnusedPrivateField")
+        private volatile long lastAccess;
         private int failures;
         private long lockedUntil;
 
         private Attempt(long windowStart) {
             this.windowStart = windowStart;
+            this.lastAccess = windowStart;
         }
     }
 }

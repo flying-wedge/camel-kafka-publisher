@@ -20,42 +20,55 @@ package com.example.camelkafka.config;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Exposes the Kafka connection settings that are shared by the Camel route and
- * the event-publishing service.
+ * Thin adapter exposing the Kafka connection settings used by the Camel route,
+ * the health client and the administrative API.
  *
- * <p>Values are resolved from Spring's environment so they can be overridden
- * with environment variables such as {@code KAFKA_BROKERS} and
- * {@code DEFAULT_TOPIC}.</p>
+ * <p>Bootstrap brokers are read from {@link KafkaClientProperties}, the single
+ * typed binding for {@code camel.component.kafka.*}, instead of a second
+ * {@code @Value} binding that could drift. The remaining application-level
+ * topic settings are injected into the constructor. The public accessors are
+ * retained because callers across packages depend on them.</p>
  */
 @Configuration
-@EnableConfigurationProperties({PublishingProperties.class, DeadLetterProperties.class,
-        IdempotencyProperties.class, KafkaClientProperties.class})
 public class KafkaCamelConfig {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaCamelConfig.class);
 
     /** Comma-separated Kafka bootstrap broker list. */
-    @Value("${camel.component.kafka.brokers}")
     private String kafkaBrokers;
 
     /** Topic used when a publish request does not specify one. */
-    @Value("${app.kafka.default-topic}")
     private String defaultTopic;
 
     /** Endpoint that receives exchanges after a publication failure. */
-    @Value("${app.kafka.dead-letter-endpoint}")
     private String deadLetterEndpoint;
 
     /**
-     * Creates the configuration holder.
+     * Creates the holder for direct construction, for example in unit tests.
      */
     public KafkaCamelConfig() {
-        // Configuration values are injected into the fields by Spring.
+        // Configuration values may be supplied by the caller before use.
+    }
+
+    /**
+     * Creates the adapter backed by the typed Kafka client properties.
+     *
+     * @param clientProperties shared Camel Kafka client configuration
+     * @param defaultTopic configured default topic name
+     * @param deadLetterEndpoint configured dead-letter endpoint URI
+     */
+    @Autowired
+    public KafkaCamelConfig(KafkaClientProperties clientProperties,
+                            @Value("${app.kafka.default-topic}") String defaultTopic,
+                            @Value("${app.kafka.dead-letter-endpoint}") String deadLetterEndpoint) {
+        this.kafkaBrokers = clientProperties.getBrokers();
+        this.defaultTopic = defaultTopic;
+        this.deadLetterEndpoint = deadLetterEndpoint;
     }
 
     /**

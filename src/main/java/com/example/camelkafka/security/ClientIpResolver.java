@@ -17,8 +17,6 @@
 
 package com.example.camelkafka.security;
 
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +29,10 @@ import java.util.List;
  * considered, so a client cannot spoof its address by prepending entries to the
  * header. When the immediate peer is not trusted the header is ignored
  * entirely.</p>
+ *
+ * <p>Only numeric IPv4/IPv6 literals are accepted. Hostnames and other
+ * non-literal values are treated as untrusted, and no DNS lookup is ever
+ * performed on a request thread.</p>
  */
 public final class ClientIpResolver {
 
@@ -150,16 +152,126 @@ public final class ClientIpResolver {
         return toBytes(trimmed) == null ? null : trimmed;
     }
 
+    /**
+     * Parses a numeric address without any name-resolution lookup.
+     *
+     * @param address candidate address
+     * @return address bytes, or {@code null} for anything that is not a literal IP
+     */
     @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull")
     private static byte[] toBytes(String address) {
-        if (address == null || address.isBlank()) {
+        if (address == null || address.isBlank() || address.indexOf('%') >= 0) {
             return null;
         }
-        try {
-            return InetAddress.getByName(address).getAddress();
-        } catch (UnknownHostException ex) {
+        return address.indexOf(':') >= 0 ? parseIpv6(address) : parseIpv4(address);
+    }
+
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull")
+    private static byte[] parseIpv4(String value) {
+        String[] parts = value.split("\\.", -1);
+        if (parts.length != 4) {
             return null;
         }
+        byte[] bytes = new byte[4];
+        for (int index = 0; index < parts.length; index++) {
+            String part = parts[index];
+            if (part.isEmpty() || part.length() > 3) {
+                return null;
+            }
+            int octet = 0;
+            for (int digitIndex = 0; digitIndex < part.length(); digitIndex++) {
+                char ch = part.charAt(digitIndex);
+                if (ch < '0' || ch > '9') {
+                    return null;
+                }
+                octet = octet * 10 + ch - '0';
+            }
+            if (octet > 255) {
+                return null;
+            }
+            bytes[index] = (byte) octet;
+        }
+        return bytes;
+    }
+
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull")
+    private static byte[] parseIpv6(String value) {
+        int compressed = value.indexOf("::");
+        if (compressed >= 0 && value.indexOf("::", compressed + 1) >= 0) {
+            return null;
+        }
+        String left = compressed >= 0 ? value.substring(0, compressed) : value;
+        String right = compressed >= 0 ? value.substring(compressed + 2) : "";
+        byte[] head = parseIpv6Groups(left);
+        byte[] tail = parseIpv6Groups(right);
+        if (head == null || tail == null) {
+            return null;
+        }
+        int groups = head.length / 2 + tail.length / 2;
+        if (compressed < 0 ? groups != 8 : groups >= 8) {
+            return null;
+        }
+        byte[] bytes = new byte[16];
+        System.arraycopy(head, 0, bytes, 0, head.length);
+        System.arraycopy(tail, 0, bytes, bytes.length - tail.length, tail.length);
+        return bytes;
+    }
+
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull")
+    private static byte[] parseIpv6Groups(String value) {
+        if (value.isEmpty()) {
+            return new byte[0];
+        }
+        String[] parts = value.split(":", -1);
+        for (String part : parts) {
+            if (part.isEmpty()) {
+                return null;
+            }
+        }
+        int hexGroups = parts.length;
+        byte[] ipv4 = null;
+        if (parts[parts.length - 1].indexOf('.') >= 0) {
+            ipv4 = parseIpv4(parts[parts.length - 1]);
+            if (ipv4 == null) {
+                return null;
+            }
+            hexGroups--;
+        }
+        byte[] result = new byte[hexGroups * 2 + (ipv4 == null ? 0 : 4)];
+        for (int index = 0; index < hexGroups; index++) {
+            int group = parseHexGroup(parts[index]);
+            if (group < 0) {
+                return null;
+            }
+            result[index * 2] = (byte) (group >> 8);
+            result[index * 2 + 1] = (byte) group;
+        }
+        if (ipv4 != null) {
+            System.arraycopy(ipv4, 0, result, result.length - 4, 4);
+        }
+        return result;
+    }
+
+    private static int parseHexGroup(String part) {
+        if (part.isEmpty() || part.length() > 4) {
+            return -1;
+        }
+        int value = 0;
+        for (int index = 0; index < part.length(); index++) {
+            char ch = part.charAt(index);
+            int digit;
+            if (ch >= '0' && ch <= '9') {
+                digit = ch - '0';
+            } else if (ch >= 'a' && ch <= 'f') {
+                digit = ch - 'a' + 10;
+            } else if (ch >= 'A' && ch <= 'F') {
+                digit = ch - 'A' + 10;
+            } else {
+                return -1;
+            }
+            value = value * 16 + digit;
+        }
+        return value;
     }
 
     private static final class CidrRange {

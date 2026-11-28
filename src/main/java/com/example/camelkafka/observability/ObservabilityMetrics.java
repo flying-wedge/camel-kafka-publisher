@@ -48,8 +48,12 @@ public class ObservabilityMetrics {
     /** Maximum length of a URI label accepted by the recorder. */
     public static final int MAX_URI_LENGTH = 100;
 
-    /** Bounded label used for unknown or unsafe URI values. */
-    public static final String UNMATCHED_URI = "/other";
+    /**
+     * Bounded label used for unknown or unsafe URI values. The canonical
+     * definition lives in {@link CorrelationIdFilter#UNMATCHED_URI}; this alias
+     * keeps existing callers source-compatible.
+     */
+    public static final String UNMATCHED_URI = CorrelationIdFilter.UNMATCHED_URI;
 
     private final MeterRegistry meterRegistry;
     private final Counter errorCounter;
