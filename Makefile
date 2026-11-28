@@ -1,31 +1,40 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help verify verify-java21 verify-java27 build up down logs smoke clean security-scan lint browser
+.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint browser
 
 help:
 	@echo "Targets:"
 	@echo "  verify        Run the full verification pipeline (tests, coverage, static analysis, Javadoc)"
-	@echo "  verify-java21 Run verify with the Java 21 toolchain"
-	@echo "  verify-java27 Run verify with the Java 27 toolchain"
+	@echo "  verify-java21 Run verify with a Java 21 JDK from JAVA_HOME"
+	@echo "  verify-java27 Run verify with a Java 27 JDK from JAVA_HOME"
 	@echo "  build         Build the container image"
 	@echo "  up            Start the local Kafka, app and Prometheus stack"
 	@echo "  smoke         Run the end-to-end smoke test against the running stack"
+	@echo "  chaos         Stop Kafka and verify fail-fast publishing and recovery"
 	@echo "  logs          Follow container logs"
 	@echo "  down          Stop the stack and remove containers, networks and volumes"
-	@echo "  security-scan Run OWASP Dependency-Check (HIGH/CRITICAL gate)"
-	@echo "  lint          Run shellcheck, hadolint, kubeconform and kube-linter"
+	@echo "  security-scan Run OWASP Dependency-Check (CVSS >= 7 gate)"
+	@echo "  lint          Run shellcheck, hadolint, kubeconform, kube-linter and placeholder checks"
 	@echo "  browser       Run the opt-in Playwright dashboard test"
 	@echo "  clean         Remove Maven build output"
 
+# JAVA_HOME is inherited from the environment. On macOS you can set it with
+# `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`; elsewhere point it at the
+# JDK installation directly. The version checks below prevent a silent build
+# with the wrong toolchain.
 verify:
 	./mvnw clean verify
 
 verify-java21:
-	JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./mvnw clean verify
+	@test -n "$(JAVA_HOME)" || { echo "Set JAVA_HOME to a Java 21 JDK" >&2; exit 1; }
+	@"$(JAVA_HOME)/bin/java" -version 2>&1 | grep -q 'version "21' || { echo "JAVA_HOME is not Java 21: $(JAVA_HOME)" >&2; exit 1; }
+	./mvnw clean verify
 
 verify-java27:
-	JAVA_HOME=/opt/homebrew/Cellar/openjdk/27.0.1.0.3/libexec/openjdk.jdk/Contents/Home ./mvnw clean verify
+	@test -n "$(JAVA_HOME)" || { echo "Set JAVA_HOME to a Java 27 JDK" >&2; exit 1; }
+	@"$(JAVA_HOME)/bin/java" -version 2>&1 | grep -q 'version "27' || { echo "JAVA_HOME is not Java 27: $(JAVA_HOME)" >&2; exit 1; }
+	./mvnw clean verify
 
 build:
 	docker build -t camel-kafka-publisher:local .
@@ -36,6 +45,9 @@ up:
 smoke:
 	./scripts/smoke-test.sh
 
+chaos:
+	./scripts/chaos-broker-outage.sh
+
 logs:
 	docker compose logs -f --tail=100
 
@@ -43,13 +55,13 @@ down:
 	docker compose down -v --remove-orphans
 
 security-scan:
-	./mvnw -Psecurity-scan verify -DskipTests
+	./mvnw -B -ntp -Psecurity-scan org.owasp:dependency-check-maven:check
 
 lint:
 	./scripts/lint-infra.sh
 
 browser:
-	./mvnw -q exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
+	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
 	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest=DashboardBrowserTest test
 
 clean:

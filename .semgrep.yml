@@ -1,17 +1,41 @@
+# Local high-signal rules. CI runs this file with `--error --severity=WARNING`,
+# so WARNING and ERROR findings both fail the job (a WARNING-only rule that is
+# never executed is useless). Production code only: test fixtures intentionally
+# contain weak values and stubbed collaborators.
 rules:
   - id: java-runtime-exec
     languages: [java]
     message: "Avoid Runtime.exec; use a bounded ProcessBuilder with a validated command."
     severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
     patterns:
       - pattern: Runtime.getRuntime().exec(...)
+
+  - id: java-process-builder
+    languages: [java]
+    message: "Do not spawn external processes from request-handling code; use in-process libraries."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    patterns:
+      - pattern-either:
+          - pattern: new ProcessBuilder(...)
+          - pattern: (ProcessBuilder $PB).start()
+
   - id: java-print-stack-trace
     languages: [java]
     message: "Do not print stack traces; log through SLF4J with the correlation id."
     severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
     patterns:
       - pattern-either:
           - pattern: $E.printStackTrace(...)
+
   - id: java-system-out
     languages: [java]
     message: "Do not write to System.out/err in production code."
@@ -23,11 +47,75 @@ rules:
       - pattern-either:
           - pattern: System.out.println(...)
           - pattern: System.err.println(...)
+
   - id: java-weak-random
     languages: [java]
     message: "Use SecureRandom for security-sensitive randomness."
     severity: WARNING
+    paths:
+      include:
+        - "src/main/java/**"
     patterns:
-      - pattern: new java.util.Random(...)
-      - pattern-not-inside: |
-          class $C { ... SecureRandom ... }
+      - pattern-either:
+          - pattern: new java.util.Random(...)
+          - pattern: new Random(...)
+
+  - id: java-hardcoded-credentials
+    languages: [java]
+    message: "Hardcoded credential in source; load it from configuration or a secret store."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    patterns:
+      - pattern: $TYPE $NAME = $VALUE;
+      - metavariable-regex:
+          metavariable: $TYPE
+          regex: ^(String|char\[\])$
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i)(password|passwd|secret|api_?key|access_?token|auth_?token)
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: ^".{8,}"
+
+  - id: java-trust-all-tls
+    languages: [java]
+    message: "Never disable TLS verification globally; configure a real trust store."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    patterns:
+      - pattern-either:
+          - pattern: $M.setDefaultSSLSocketFactory(...)
+          - pattern: $M.setDefaultHostnameVerifier(...)
+
+  - id: java-unsafe-deserialization
+    languages: [java]
+    message: "Deserializing untrusted Java objects leads to remote code execution; use JSON with a strict schema."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    patterns:
+      - pattern-either:
+          - pattern: new ObjectInputStream(...)
+          - pattern: new java.io.ObjectInputStream(...)
+
+  - id: java-path-traversal
+    languages: [java]
+    message: "Validate and canonicalize request-derived paths before touching the filesystem."
+    severity: ERROR
+    paths:
+      include:
+        - "src/main/java/**"
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: (HttpServletRequest $REQ).getParameter(...)
+          - pattern: (HttpServletRequest $REQ).getHeader(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: new File(..., $SINK, ...)
+          - pattern: Paths.get(..., $SINK, ...)

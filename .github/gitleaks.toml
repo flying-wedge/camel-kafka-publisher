@@ -1,0 +1,18 @@
+title = "Repository secret-scanning allowlist"
+
+# The local-only credentials below are committed examples for the Compose
+# stack (compose.yaml, .env.example, smoke scripts). They are deliberately
+# weak and are never used outside local development; production credentials
+# come from a secret manager (see deploy/README.md).
+[allowlist]
+description = "Documented local-development defaults"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)compose\.yaml$''',
+  '''(^|/)\.github/gitleaks\.toml$''',
+  '''(^|/)scripts/(smoke-test|chaos-broker-outage)\.sh$''',
+]
+regexes = [
+  '''admin123''',
+  '''user123''',
+]

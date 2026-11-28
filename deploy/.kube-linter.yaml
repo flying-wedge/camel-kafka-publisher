@@ -3,7 +3,6 @@ checks:
   include:
     - "access-to-create-pods"
     - "cluster-admin-role-binding"
-    - "dangerous-sysctls"
     - "default-service-account"
     - "deprecated-service-account-field"
     - "docker-sock"
@@ -13,7 +12,6 @@ checks:
     - "host-network"
     - "host-pid"
     - "invalid-target-ports"
-    - "latest-tag"
     - "mismatching-selector"
     - "no-extensions-v1beta"
     - "no-liveness-probe"
@@ -29,6 +27,6 @@ checks:
     - "unsafe-sysctls"
     - "use-namespace"
     - "wildcard-in-rules"
-  exclude:
-    # The image tag is documented as a placeholder; production uses a digest.
-    - "latest-tag"
+# `latest-tag` is intentionally not included/excluded here: images must be
+# digest-pinned, and scripts/lint-infra.sh rejects placeholder digests instead
+# of suppressing the check.

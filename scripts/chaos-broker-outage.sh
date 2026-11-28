@@ -11,22 +11,44 @@ BASE_URL="${BASE_URL:-http://localhost:8080}"
 SMOKE_USER="${SMOKE_USER:-user}"
 SMOKE_PASS="${SMOKE_PASS:-user123}"
 READY_TIMEOUT="${READY_TIMEOUT:-120}"
+# Publish requests must fail well below the 55 s ingress/proxy timeout. The
+# curl deadline is deliberately higher than the latency assertion so a slow
+# response produces a clear message instead of an empty result.
+CURL_MAX_TIME="${CURL_MAX_TIME:-15}"
+MAX_LATENCY_SECONDS="${MAX_LATENCY_SECONDS:-10}"
 
 fail() {
     printf '[chaos] FAIL: %s\n' "$*" >&2
     exit 1
 }
 
+KAFKA_STOPPED=0
+cleanup() {
+    if [[ "${KAFKA_STOPPED}" == "1" ]]; then
+        echo '[chaos] WARNING: restoring Kafka after an aborted run' >&2
+        docker compose start kafka >/dev/null 2>&1 \
+            || echo '[chaos] WARNING: could not restart Kafka' >&2
+    fi
+}
+trap cleanup EXIT
+
 publish() {
-    curl -sS -o /dev/null -w '%{http_code} %{time_total}\n' --max-time 55 \
+    local result
+    result="$(curl -sS -o /dev/null -w '%{http_code} %{time_total}\n' \
+        --max-time "${CURL_MAX_TIME}" \
         -u "${SMOKE_USER}:${SMOKE_PASS}" \
         -H 'Content-Type: application/json' \
         -d '{"eventType":"CHAOS_TEST","topic":"events.orders","payload":{"ok":true}}' \
-        "${BASE_URL}/api/v1/events/publish" || true
+        "${BASE_URL}/api/v1/events/publish")" \
+        || fail "publish request failed (transport error or no response within ${CURL_MAX_TIME}s)"
+    [[ "${result}" =~ ^[0-9]{3}[[:space:]][0-9.]+$ ]] \
+        || fail "unexpected publish result: '${result}'"
+    printf '%s\n' "${result}"
 }
 
 printf '[chaos] stopping kafka\n'
 docker compose stop kafka >/dev/null
+KAFKA_STOPPED=1
 
 printf '[chaos] publishing during the outage\n'
 for attempt in 1 2 3 4 5 6; do
@@ -35,13 +57,15 @@ for attempt in 1 2 3 4 5 6; do
     code="${result%% *}"
     seconds="${result##* }"
     [[ "${code}" == "503" ]] || fail "expected 503 during outage, got ${code}"
-    # Requests must fail below the ingress/proxy timeout.
-    awk -v value="${seconds}" 'BEGIN { exit !(value < 55) }' \
-        || fail "request took ${seconds}s, close to the proxy timeout"
+    # Requests must fail below the ingress/proxy timeout (55 s).
+    awk -v value="${seconds}" -v limit="${MAX_LATENCY_SECONDS}" \
+        'BEGIN { exit !(value < limit) }' \
+        || fail "request took ${seconds}s, expected less than ${MAX_LATENCY_SECONDS}s (proxy timeout is 55s)"
 done
 
 printf '[chaos] restarting kafka\n'
 docker compose start kafka >/dev/null
+KAFKA_STOPPED=0
 deadline=$((SECONDS + READY_TIMEOUT))
 until curl -fsS "${BASE_URL}/admin/api/metrics" -u "${SMOKE_USER}:${SMOKE_PASS}" >/dev/null 2>&1 \
     || curl -fsS "${BASE_URL}/api/v1/observability/health" >/dev/null 2>&1; do

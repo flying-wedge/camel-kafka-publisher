@@ -26,7 +26,8 @@ groups:
         annotations:
           summary: "Publish failure rate above 5%"
           description: "More than 5% of event publications failed over the last 5 minutes."
-          runbook_url: "https://github.com/your-org/camel-kafka-publisher/blob/main/docs/RUNBOOK.md#publish-failures"
+          # Add a runbook_url once a real, reachable runbook exists; an
+          # unreachable placeholder link is worse than no link.
 
       - alert: CamelKafkaP95LatencyHigh
         expr: |

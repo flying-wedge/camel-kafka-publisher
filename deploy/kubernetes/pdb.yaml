@@ -5,6 +5,8 @@ metadata:
   namespace: camel-kafka
 spec:
   minAvailable: 1
+  # Allow eviction of unhealthy pods so nodes can be drained safely.
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app.kubernetes.io/name: camel-kafka-publisher

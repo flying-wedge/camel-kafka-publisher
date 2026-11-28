@@ -4,11 +4,15 @@ FROM maven:3.9.9-eclipse-temurin-21@sha256:3a4ab3276a087bf276f79cae96b1af04f5373
 WORKDIR /workspace
 
 COPY pom.xml .
-RUN mvn -B -ntp -DskipTests dependency:go-offline
+# BuildKit cache mounts keep the Maven repository across builds. Checkstyle,
+# PMD, SpotBugs and RAT are bound to `verify`, so `package` needs only the POM
+# and sources (no config directory) for the image build.
+RUN --mount=type=cache,target=/root/.m2/repository \
+    mvn -B -ntp -DskipTests dependency:go-offline
 
 COPY src ./src
-COPY config ./config
-RUN mvn -B -ntp -DskipTests package
+RUN --mount=type=cache,target=/root/.m2/repository \
+    mvn -B -ntp -DskipTests package
 
 # Digest-pinned runtime: eclipse-temurin:21-jre-jammy
 FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5

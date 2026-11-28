@@ -359,6 +359,8 @@ Security and reliability tests include:
 ./mvnw clean verify                 # full local gate
 ./mvnw -DskipDockerTests=true verify  # no Docker locally
 make up && make smoke && make down   # Compose end-to-end
+make up && make chaos && make down   # broker-outage fail-fast/recovery check
+JAVA_HOME=/path/to/jdk21 make verify-java21  # or jdk27; JAVA_HOME is required
 ```
 
 The Maven Wrapper pins Maven 3.9.9 and its SHA-256 checksum.
@@ -385,12 +387,40 @@ The Maven Wrapper pins Maven 3.9.9 and its SHA-256 checksum.
 
 CI adds, in separate pinned jobs:
 
-- OSV-Scanner over the CycloneDX SBOM and OWASP Dependency-Check
-  (`-Psecurity-scan`, fails at CVSS 7 with an explicit suppression file);
+- OSV-Scanner over the CycloneDX SBOM (`target/bom.json`) and OWASP
+  Dependency-Check, both run from a single `package` build;
 - CodeQL, dependency review, Trivy container scan and image SBOM;
-- Semgrep, kubeconform, kube-linter, hadolint and shellcheck;
+- Semgrep (local rules and the OWASP/security-audit registry), kubeconform
+  with Prometheus Operator CRD schemas, kube-linter, hadolint, shellcheck,
+  actionlint and Compose validation;
+- gitleaks secret scanning of the working tree and history;
 - the Playwright dashboard test;
-- the Compose smoke test, always followed by `docker compose down -v`.
+- the Compose smoke test — a stopped Kafka broker or an unreachable Prometheus
+  is a hard failure, never a skip — always followed by `docker compose down -v`.
 
-The pipeline runs on every push and pull request and uploads test, coverage,
-static-analysis, SBOM and security reports as artifacts.
+### Security gate thresholds
+
+| Gate | Threshold | Exception policy |
+| --- | --- | --- |
+| OSV-Scanner | any matched vulnerability | `.github/osv-scanner.toml`; advisory link, justification and expiry required |
+| OWASP Dependency-Check | CVSS >= 7.0 | `config/dependency-check-suppressions.xml`; advisory link and expiry required |
+| Trivy (image) | CRITICAL/HIGH with a fix available | `--ignore-unfixed`; `.trivyignore` with justification if ever needed |
+| Dependency review | HIGH and above | pull requests only |
+| Semgrep | custom ERROR+WARNING and registry ERROR rules | narrow `paths` filters in `.semgrep.yml` |
+
+OSV exceptions are deliberately empty: currently reported lz4-java and
+snappy-java advisories have fixed versions and must be remediated by upgrading
+the dependencies rather than suppressed. `NVD_API_KEY` may be set as a repository
+secret to avoid NVD rate limiting; no secret is required for the pipeline to run.
+All downloaded tools are pinned to a verified SHA-256 digest and fetched with
+`curl -fSL`; the single required branch-protection check is **CI success**, an
+aggregator that fails unless every gate succeeded (intentionally skipped jobs,
+such as dependency review on pushes, are allowed).
+
+The pipeline runs on pushes, pull requests, a nightly schedule and manual
+`workflow_dispatch`; documentation-only changes are ignored. Push and PR runs
+for the same branch share a concurrency group, and in-progress runs are only
+cancelled off `master`. Test, coverage, static-analysis, SBOM and security
+reports are uploaded as artifacts. Pushing a `v*` tag runs
+`.github/workflows/release.yml`, which publishes the image to GHCR with an SBOM
+and build-provenance attestation and creates a GitHub Release.
