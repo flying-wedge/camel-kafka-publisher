@@ -40,6 +40,9 @@
         <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
         <!-- Pinned: exec:java is used to drive the Playwright CLI in CI. -->
         <exec.plugin.version>3.7.0</exec.plugin.version>
+        <!-- Security overrides for transitive Kafka compression libraries (OSV/Dependency-Check). -->
+        <lz4.version>1.11.4</lz4.version>
+        <snappy.version>1.1.10.9</snappy.version>
     </properties>
 
     <dependencyManagement>
@@ -59,6 +62,17 @@
                 <version>${camel.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!-- Override vulnerable transitive versions pulled in by Kafka clients. -->
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>${lz4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>${snappy.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
