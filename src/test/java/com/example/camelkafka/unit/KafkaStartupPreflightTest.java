@@ -64,6 +64,8 @@ class KafkaStartupPreflightTest {
         KafkaStartupPreflight preflight = new KafkaStartupPreflight(adminClient, config, true, 1000L);
 
         preflight.run(new DefaultApplicationArguments());
+
+        verify(adminClient).listTopics();
     }
 
     @Test

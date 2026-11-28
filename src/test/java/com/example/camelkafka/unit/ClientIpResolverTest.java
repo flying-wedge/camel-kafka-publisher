@@ -108,6 +108,15 @@ class ClientIpResolverTest {
     }
 
     @Test
+    @DisplayName("Never resolves XFF hostnames through DNS")
+    void rejectsHostnamesInForwardedHeader() {
+        ClientIpResolver resolver = new ClientIpResolver(List.of("10.0.0.0/8"));
+
+        assertThat(resolver.resolve("10.0.0.5", "localhost")).isEqualTo("10.0.0.5");
+        assertThat(resolver.isTrusted("localhost")).isFalse();
+    }
+
+    @Test
     @DisplayName("Ignores invalid CIDR ranges")
     void ignoresInvalidRanges() {
         ClientIpResolver resolver = new ClientIpResolver(List.of("not-a-cidr", "10.0.0.0/99"));

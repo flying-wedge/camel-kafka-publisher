@@ -23,7 +23,10 @@ import com.example.camelkafka.service.InMemoryIdempotencyStore;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @DisplayName("Unit Tests - InMemoryIdempotencyStore")
 class IdempotencyStoreTest {
@@ -78,17 +81,17 @@ class IdempotencyStoreTest {
 
     @Test
     @DisplayName("Expires completed keys after the TTL")
-    void expiresKeys() throws InterruptedException {
+    void expiresKeys() {
         IdempotencyProperties properties = new IdempotencyProperties();
-        properties.setTtlMs(1000L);
+        properties.setTtlMs(50L);
         InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties);
         store.claim("key-1");
         store.complete("key-1");
+        long completedAt = System.currentTimeMillis();
 
-        // A key retained for a day is normal; a one-second TTL is only used here
-        // to exercise the eviction path without sleeping for a day.
-        properties.setTtlMs(1L);
-        Thread.sleep(5L);
+        // Await the shortened TTL instead of assuming a fixed sleep is long enough.
+        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
+                .until(() -> System.currentTimeMillis() - completedAt > 60L);
         store.claim("key-2");
 
         assertThat(store.claim("key-1")).isEqualTo(IdempotencyStore.Claim.ACQUIRED);

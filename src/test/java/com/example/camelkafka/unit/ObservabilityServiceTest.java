@@ -39,7 +39,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -67,31 +66,55 @@ class ObservabilityServiceTest {
         observabilityMetrics = new ObservabilityMetrics(new SimpleMeterRegistry());
         observabilityMetrics.record("GET", "/api/v1/admin/observability", 200, 8);
 
+        observabilityService = new ObservabilityService(environment, camelContext, kafkaCamelConfig,
+                messageMetricsService, observabilityMetrics);
+    }
+
+    /** Stubs only the metadata reads used by every full snapshot. */
+    private void stubEnvironmentProperties() {
+        when(environment.getProperty("spring.application.name", "camel-kafka-publisher"))
+                .thenReturn("camel-kafka-publisher");
+        when(environment.getProperty("app.version", "1.0.0-SNAPSHOT"))
+                .thenReturn("1.0.0-TEST");
+        when(environment.getProperty("app.environment", "local")).thenReturn("test");
+    }
+
+    private void stubEnvironment() {
+        stubEnvironmentProperties();
+        when(environment.getActiveProfiles()).thenReturn(new String[0]);
+    }
+
+    private void stubKafka(String brokers) {
+        when(kafkaCamelConfig.getKafkaBrokers()).thenReturn(brokers);
+        when(kafkaCamelConfig.getDefaultTopic()).thenReturn("events.general");
+    }
+
+    private void stubMessageMetrics() {
         DashboardMetrics dashboardMetrics = new DashboardMetrics();
         dashboardMetrics.setTotalProcessed(10);
         dashboardMetrics.setTotalSucceeded(9);
         dashboardMetrics.setTotalFailed(1);
         dashboardMetrics.setSuccessRatePercent(90.0);
+        when(messageMetricsService.getDashboardMetrics()).thenReturn(dashboardMetrics);
+    }
 
-        lenient().when(environment.getProperty("spring.application.name", "camel-kafka-publisher"))
-                .thenReturn("camel-kafka-publisher");
-        lenient().when(environment.getProperty("app.version", "1.0.0-SNAPSHOT"))
-                .thenReturn("1.0.0-TEST");
-        lenient().when(environment.getProperty("app.environment", "local")).thenReturn("test");
-        lenient().when(environment.getActiveProfiles()).thenReturn(new String[0]);
-        lenient().when(kafkaCamelConfig.getKafkaBrokers()).thenReturn("localhost:9092");
-        lenient().when(kafkaCamelConfig.getDefaultTopic()).thenReturn("events.general");
-        lenient().when(messageMetricsService.getDashboardMetrics()).thenReturn(dashboardMetrics);
-        lenient().when(camelContext.getStatus()).thenReturn(ServiceStatus.Started);
-        lenient().when(camelContext.getRoutes()).thenReturn(List.of());
+    private void stubCamelStarted() {
+        when(camelContext.getStatus()).thenReturn(ServiceStatus.Started);
+        when(camelContext.getRoutes()).thenReturn(List.of());
+    }
 
-        observabilityService = new ObservabilityService(environment, camelContext, kafkaCamelConfig,
-                messageMetricsService, observabilityMetrics);
+    private void stubFullSnapshot() {
+        stubEnvironment();
+        stubKafka("localhost:9092");
+        stubMessageMetrics();
+        stubCamelStarted();
     }
 
     @Test
     @DisplayName("Captures JVM, HTTP, message and component telemetry")
     void capturesCompleteSnapshot() {
+        stubFullSnapshot();
+
         ObservabilitySnapshot snapshot = observabilityService.snapshot();
 
         assertThat(snapshot.getApplication()).isEqualTo("camel-kafka-publisher");
@@ -125,6 +148,9 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Reports a degraded snapshot when Camel status cannot be read")
     void reportsDegradedCamelState() {
+        stubEnvironment();
+        stubKafka("localhost:9092");
+        stubMessageMetrics();
         when(camelContext.getStatus()).thenThrow(new IllegalStateException("camel down"));
 
         ObservabilitySnapshot snapshot = observabilityService.snapshot();
@@ -137,7 +163,11 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Combines the deployment label with active Spring profiles")
     void usesActiveProfilesForEnvironment() {
+        stubEnvironmentProperties();
         when(environment.getActiveProfiles()).thenReturn(new String[]{"prod", "json"});
+        stubKafka("localhost:9092");
+        stubMessageMetrics();
+        stubCamelStarted();
 
         ObservabilitySnapshot snapshot = observabilityService.snapshot();
 
@@ -147,6 +177,7 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Caches snapshots for the configured interval")
     void cachesSnapshots() {
+        stubFullSnapshot();
         ReflectionTestUtils.setField(observabilityService, "snapshotCacheMs", 5000L);
 
         ObservabilitySnapshot first = observabilityService.snapshot();
@@ -158,6 +189,7 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Builds a fresh snapshot when caching is disabled")
     void disablesCache() {
+        stubFullSnapshot();
         ReflectionTestUtils.setField(observabilityService, "snapshotCacheMs", 0L);
 
         ObservabilitySnapshot first = observabilityService.snapshot();
@@ -169,7 +201,10 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Reports Kafka DOWN when no broker is configured")
     void reportsKafkaDownWithoutBrokers() {
-        when(kafkaCamelConfig.getKafkaBrokers()).thenReturn("");
+        stubEnvironment();
+        stubKafka("");
+        stubMessageMetrics();
+        stubCamelStarted();
 
         ObservabilitySnapshot snapshot = observabilityService.snapshot();
 
@@ -182,6 +217,7 @@ class ObservabilityServiceTest {
     @Test
     @DisplayName("Reports HTTP DEGRADED when requests have failed")
     void reportsHttpDegraded() {
+        stubFullSnapshot();
         observabilityMetrics.record("GET", "/api/v1/events/publish", 500, 5);
 
         ObservabilitySnapshot snapshot = observabilityService.snapshot();

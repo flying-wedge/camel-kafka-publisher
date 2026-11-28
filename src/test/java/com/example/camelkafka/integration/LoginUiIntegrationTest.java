@@ -18,10 +18,12 @@
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.observability.CspNonceFilter;
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,8 +44,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Exercises the server-rendered login page and the form-login flow end to end.
  */
-@SpringBootTest(properties = "camel.component.kafka.brokers=localhost:9092")
+@LocalKafkaBroker
+@SpringBootTest
 @AutoConfigureMockMvc
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - Login UI")
 class LoginUiIntegrationTest {
 
@@ -56,6 +60,12 @@ class LoginUiIntegrationTest {
         MvcResult result = mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Frame-Options", "DENY"))
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(header().string("Permissions-Policy",
+                        "camera=(), microphone=(), geolocation=(), payment=()"))
+                .andExpect(header().string("Cross-Origin-Opener-Policy", "same-origin"))
+                .andExpect(header().string("Cross-Origin-Embedder-Policy", "require-corp"))
+                .andExpect(header().string("Cross-Origin-Resource-Policy", "same-origin"))
                 .andExpect(header().exists(CspNonceFilter.HEADER_NAME))
                 .andReturn();
 

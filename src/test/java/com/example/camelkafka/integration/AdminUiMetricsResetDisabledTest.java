@@ -17,10 +17,12 @@
 
 package com.example.camelkafka.integration;
 
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,18 +31,19 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Verifies that the dashboard hides operational controls that are disabled by
  * configuration.
  */
-@SpringBootTest(properties = {
-        "camel.component.kafka.brokers=localhost:9092",
-        "app.security.hardening.allow-metrics-reset=false"
-})
+@LocalKafkaBroker
+@SpringBootTest(properties = "app.security.hardening.allow-metrics-reset=false")
 @AutoConfigureMockMvc
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - Admin dashboard UI with reset disabled")
 class AdminUiMetricsResetDisabledTest {
 
@@ -60,5 +63,13 @@ class AdminUiMetricsResetDisabledTest {
         assertThat(document.getElementById("resetBtn")).isNull();
         assertThat(document.getElementById("refreshBtn")).isNotNull();
         assertThat(document.getElementById("publishForm")).isNotNull();
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    @DisplayName("Refuses a CSRF-protected reset even through the real machine-API filter chain")
+    void rejectsResetThroughSecurityChain() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/metrics/reset").with(csrf()))
+                .andExpect(status().isForbidden());
     }
 }

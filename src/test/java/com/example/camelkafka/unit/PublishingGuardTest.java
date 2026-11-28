@@ -25,7 +25,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @DisplayName("Unit Tests - publishing circuit breaker and bulkhead")
 class PublishingGuardTest {
@@ -56,16 +59,32 @@ class PublishingGuardTest {
 
     @Test
     @DisplayName("Allows one half-open probe and closes after success")
-    void closesAfterHalfOpenSuccess() throws InterruptedException {
+    void closesAfterHalfOpenSuccess() {
         guard.recordFailure();
         guard.recordFailure();
-        Thread.sleep(30L);
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
 
         assertThat(guard.allowRequest()).isTrue();
         assertThat(guard.allowRequest()).isFalse();
         guard.recordSuccess();
 
         assertThat(guard.isOpen()).isFalse();
+        assertThat(guard.allowRequest()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Re-admits a probe after a failed half-open attempt")
+    void reopensAfterHalfOpenFailure() {
+        guard.recordFailure();
+        guard.recordFailure();
+        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+
+        assertThat(guard.allowRequest()).isTrue();
+        guard.recordFailure();
+        assertThat(guard.isOpen()).isTrue();
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
         assertThat(guard.allowRequest()).isTrue();
     }
 

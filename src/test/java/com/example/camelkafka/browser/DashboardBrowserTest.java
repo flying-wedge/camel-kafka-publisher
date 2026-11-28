@@ -17,6 +17,7 @@
 
 package com.example.camelkafka.browser;
 
+import com.example.camelkafka.support.LocalKafkaBroker;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
@@ -24,6 +25,7 @@ import com.microsoft.playwright.Playwright;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.TestPropertySource;
@@ -40,12 +42,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Chromium and runs it with {@code -DexcludedGroups= -Dgroups=browser}.</p>
  */
 @Tag("browser")
+@LocalKafkaBroker
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
         "management.server.port=",
-        "camel.component.kafka.brokers=localhost:9092",
         "app.kafka.default-topic=events.general"
 })
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Browser Test - admin dashboard")
 class DashboardBrowserTest {
 

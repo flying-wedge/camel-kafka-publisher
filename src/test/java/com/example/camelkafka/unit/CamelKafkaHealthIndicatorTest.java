@@ -50,13 +50,17 @@ class CamelKafkaHealthIndicatorTest {
     @BeforeEach
     void setUp() {
         healthIndicator = new CamelKafkaHealthIndicator(camelContext, kafkaCamelConfig);
-        org.mockito.Mockito.lenient().when(kafkaCamelConfig.getKafkaBrokers()).thenReturn("localhost:9092");
-        org.mockito.Mockito.lenient().when(kafkaCamelConfig.getDefaultTopic()).thenReturn("events.general");
+    }
+
+    private void stubKafkaConfiguration() {
+        when(kafkaCamelConfig.getKafkaBrokers()).thenReturn("localhost:9092");
+        when(kafkaCamelConfig.getDefaultTopic()).thenReturn("events.general");
     }
 
     @Test
     @DisplayName("Reports UP when Camel is started and Kafka is configured")
     void reportsUp() {
+        stubKafkaConfiguration();
         when(camelContext.isStarted()).thenReturn(true);
         when(camelContext.getStatus()).thenReturn(ServiceStatus.Started);
         when(camelContext.getRoutes()).thenReturn(List.of());
@@ -73,6 +77,7 @@ class CamelKafkaHealthIndicatorTest {
     @Test
     @DisplayName("Reports DOWN when Camel is not started")
     void reportsDownWhenCamelStopped() {
+        stubKafkaConfiguration();
         when(camelContext.isStarted()).thenReturn(false);
         when(camelContext.getStatus()).thenReturn(ServiceStatus.Stopped);
         when(camelContext.getRoutes()).thenReturn(List.of());
@@ -85,6 +90,7 @@ class CamelKafkaHealthIndicatorTest {
     @Test
     @DisplayName("Reports DOWN when Kafka is not configured")
     void reportsDownWhenKafkaMissing() {
+        when(kafkaCamelConfig.getDefaultTopic()).thenReturn("events.general");
         when(camelContext.isStarted()).thenReturn(true);
         when(camelContext.getStatus()).thenReturn(ServiceStatus.Started);
         when(camelContext.getRoutes()).thenReturn(List.of());
@@ -99,6 +105,7 @@ class CamelKafkaHealthIndicatorTest {
     @Test
     @DisplayName("Reports DOWN when a route is not started")
     void reportsDownWhenRouteNotReady() {
+        stubKafkaConfiguration();
         org.apache.camel.Route route = org.mockito.Mockito.mock(org.apache.camel.Route.class);
         org.apache.camel.spi.RouteController controller =
                 org.mockito.Mockito.mock(org.apache.camel.spi.RouteController.class);
@@ -118,6 +125,7 @@ class CamelKafkaHealthIndicatorTest {
     @Test
     @DisplayName("Reports DOWN with the exception when Camel status cannot be read")
     void reportsDownOnFailure() {
+        when(kafkaCamelConfig.getKafkaBrokers()).thenReturn("localhost:9092");
         when(camelContext.isStarted()).thenThrow(new IllegalStateException("camel unavailable"));
 
         Health health = healthIndicator.health();

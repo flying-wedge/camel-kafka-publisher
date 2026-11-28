@@ -25,6 +25,7 @@ import org.apache.camel.Exchange;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.component.kafka.KafkaConstants;
 import org.apache.camel.support.DefaultExchange;
+import org.slf4j.MDC;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -176,6 +177,49 @@ class DeadLetterServiceTest {
         java.nio.file.Files.writeString(file, "x");
         properties.setFallbackDirectory(file.toString());
         assertThat(service.list(10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Uses the live DLQ route when it is available")
+    void usesLiveDlqRoute() {
+        Exchange failed = exchange("corr-live", "events.a", "ORDER", "{}");
+
+        service.sendToDlq(failed);
+
+        verify(producerTemplate).send(eq(KafkaProducerRoute.DIRECT_DLQ_URI), any(Exchange.class));
+        assertThat(service.list(10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Falls back to the MDC correlation id when the exchange has none")
+    void fallsBackToMdcCorrelationId() {
+        MDC.put("correlationId", "mdc-correlation");
+        try {
+            Exchange failed = exchange("   ", "events.a", "ORDER", "{}");
+
+            assertThat(service.storeFallback(failed, null)).isTrue();
+
+            assertThat(service.list(10)).singleElement()
+                    .extracting(DeadLetterService.DlqEntry::getCorrelationId)
+                    .isEqualTo("mdc-correlation");
+        } finally {
+            MDC.remove("correlationId");
+        }
+    }
+
+    @Test
+    @DisplayName("Sanitizes control characters and tolerates missing optional fields")
+    void sanitizesFieldsAndToleratesMissingValues() {
+        Exchange failed = exchange("corr-sanitize", "events.a", null, null);
+
+        assertThat(service.storeFallback(failed,
+                new IllegalStateException("bad\nvalue\twith\rcontrols"))).isTrue();
+
+        assertThat(service.list(10)).singleElement().satisfies(entry -> {
+            assertThat(entry.getEventType()).isEmpty();
+            assertThat(entry.getBody()).isEmpty();
+            assertThat(entry.getReason()).doesNotContain("\n", "\t", "\r");
+        });
     }
 
     private Exchange exchange(String correlationId, String topic, String eventType, String body) {
