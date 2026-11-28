@@ -346,7 +346,7 @@ Key UI features:
 
 ## 🧪 Test Suite
 
-The suite contains **225 tests** across unit, integration, browser-opt-in and
+The suite contains **310 tests** across unit, integration, browser-opt-in and
 functional layers. JaCoCo enforces **80% line and branch coverage per class**
 and for the bundle. Docker is required by default for the real-broker
 Testcontainers test; CI cannot silently skip it, and developers can opt out
@@ -404,7 +404,10 @@ CI adds, in separate pinned jobs:
 - gitleaks secret scanning of the working tree and history;
 - the Playwright dashboard test;
 - the Compose smoke test — a stopped Kafka broker or an unreachable Prometheus
-  is a hard failure, never a skip — always followed by `docker compose down -v`.
+  is a hard failure, never a skip — always followed by `docker compose down -v`;
+- an opt-in broker-outage chaos job (`workflow_dispatch` only) that runs
+  `make chaos` against the Compose stack and verifies fail-fast publishing plus
+  recovery without destabilizing normal PRs.
 
 ### Security gate thresholds
 
@@ -420,15 +423,25 @@ OSV exceptions are deliberately empty: currently reported lz4-java and
 snappy-java advisories have fixed versions and must be remediated by upgrading
 the dependencies rather than suppressed. `NVD_API_KEY` may be set as a repository
 secret to avoid NVD rate limiting; no secret is required for the pipeline to run.
-All downloaded tools are pinned to a verified SHA-256 digest and fetched with
-`curl -fSL`; the single required branch-protection check is **CI success**, an
-aggregator that fails unless every gate succeeded (intentionally skipped jobs,
-such as dependency review on pushes, are allowed).
+Downloaded binaries (OSV-Scanner, hadolint, kubeconform, kube-linter, gitleaks
+and actionlint) are pinned to a verified SHA-256 digest and fetched with
+`curl -fSL`; GitHub Actions are pinned to commit SHAs. The exceptions are
+`shellcheck`, which comes from the runner's apt repository, and the Semgrep
+Python environment: `.github/semgrep-requirements.txt` pins Semgrep itself but
+its transitive dependencies are allowed to float. The single required
+branch-protection check is **CI success**, an aggregator that fails unless every
+gate succeeded (intentionally skipped jobs, such as dependency review on pushes,
+are allowed).
 
 The pipeline runs on pushes, pull requests, a nightly schedule and manual
 `workflow_dispatch`; documentation-only changes are ignored. Push and PR runs
 for the same branch share a concurrency group, and in-progress runs are only
 cancelled off `master`. Test, coverage, static-analysis, SBOM and security
 reports are uploaded as artifacts. Pushing a `v*` tag runs
-`.github/workflows/release.yml`, which publishes the image to GHCR with an SBOM
-and build-provenance attestation and creates a GitHub Release.
+`.github/workflows/release.yml`, which refuses to publish unless the tagged
+commit has a successful `CI success` check, runs its own full `verify` build,
+builds the image from that verified jar (not a separate in-Docker build),
+generates a CycloneDX SBOM for that jar, attests both the jar and the image,
+and creates a GitHub Release. The release also fails while the `SECURITY.md`
+reporting address is still a placeholder — configure a monitored mailbox before
+tagging a release.

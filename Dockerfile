@@ -1,4 +1,8 @@
 # syntax=docker/dockerfile:1
+# Which named stage supplies the jar: `build` (default, builds from source) or
+# `prebuilt` (a jar built and verified outside Docker, used by the release).
+ARG JAR_SOURCE=build
+
 # Digest-pinned builder: maven:3.9.9-eclipse-temurin-21
 FROM maven:3.9.9-eclipse-temurin-21@sha256:3a4ab3276a087bf276f79cae96b1af04f53731bec53fb2e651aca79e4b10211e AS build
 WORKDIR /workspace
@@ -13,6 +17,18 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn -B -ntp -DskipTests package
+
+# Optional stage carrying a jar built and verified OUTSIDE Docker. The release
+# workflow builds the exact artifact it attests, then selects this stage with
+# `--build-arg JAR_SOURCE=prebuilt --build-arg JAR_PATH=<path to that jar>`.
+# Normal (local/CI) builds keep the default `JAR_SOURCE=build` and never build
+# this stage.
+FROM scratch AS prebuilt
+ARG JAR_PATH=target/camel-kafka-publisher-release.jar
+COPY ${JAR_PATH} /workspace/target/camel-kafka-publisher-release.jar
+
+# Docker does not expand variables in COPY --from, so alias the selected stage.
+FROM ${JAR_SOURCE} AS jar-source
 
 # Digest-pinned runtime: eclipse-temurin:21-jre-jammy
 FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5
@@ -30,7 +46,7 @@ RUN groupadd --system --gid 999 app \
     && mkdir -p /app/data/dlq \
     && chown -R 999:999 /app
 
-COPY --from=build /workspace/target/camel-kafka-publisher-*.jar /app/app.jar
+COPY --from=jar-source /workspace/target/camel-kafka-publisher-*.jar /app/app.jar
 
 USER 999:999
 EXPOSE 8080 8081

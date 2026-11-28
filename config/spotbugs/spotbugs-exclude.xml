@@ -31,6 +31,8 @@
     -->
     <Match>
         <Class name="~com\.example\.camelkafka\..*"/>
+        <!-- SpotBugs reports constructor parameter storage as the <init> method. -->
+        <Method name="&lt;init&gt;"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
 
