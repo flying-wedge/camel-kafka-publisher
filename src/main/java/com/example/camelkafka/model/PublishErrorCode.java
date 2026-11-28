@@ -53,11 +53,8 @@ public enum PublishErrorCode {
         this.code = code;
     }
 
-    /**
-     * Returns the wire representation of the code.
-     *
-     * @return lower-case snake-case code
-     */
+    /** Lower-case snake-case code.
+     * @return value */
     public String getCode() {
         return code;
     }

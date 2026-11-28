@@ -67,9 +67,7 @@ public class MessageMetric {
     @Schema(description = "Approximate payload size in characters", example = "120")
     private int payloadSize;
 
-    /**
-     * Creates an empty metric with the current timestamp.
-     */
+    /** Creates an empty metric with the current timestamp. */
     public MessageMetric() {
         this.timestamp = Instant.now().toString();
     }
@@ -99,164 +97,110 @@ public class MessageMetric {
         this.payloadSize = payloadSize;
     }
 
-    /**
-     * Returns the correlation identifier.
-     *
-     * @return correlation identifier
-     */
+    /** Correlation identifier.
+     * @return value */
     public String getCorrelationId() {
         return correlationId;
     }
 
-    /**
-     * Sets the correlation identifier.
-     *
-     * @param correlationId correlation identifier
-     */
+    /** Correlation identifier.
+     * @param correlationId value */
     public void setCorrelationId(String correlationId) {
         this.correlationId = correlationId;
     }
 
-    /**
-     * Returns the business event type.
-     *
-     * @return event type
-     */
+    /** Event type.
+     * @return value */
     public String getEventType() {
         return eventType;
     }
 
-    /**
-     * Sets the business event type.
-     *
-     * @param eventType event type
-     */
+    /** Event type.
+     * @param eventType value */
     public void setEventType(String eventType) {
         this.eventType = eventType;
     }
 
-    /**
-     * Returns the Kafka topic.
-     *
-     * @return topic name
-     */
+    /** Topic name.
+     * @return value */
     public String getTopic() {
         return topic;
     }
 
-    /**
-     * Sets the Kafka topic.
-     *
-     * @param topic topic name
-     */
+    /** Topic name.
+     * @param topic value */
     public void setTopic(String topic) {
         this.topic = topic;
     }
 
-    /**
-     * Returns the Kafka partition key.
-     *
-     * @return partition key, or {@code null}
-     */
+    /** Partition key, or {@code null}.
+     * @return value */
     public String getPartitionKey() {
         return partitionKey;
     }
 
-    /**
-     * Sets the Kafka partition key.
-     *
-     * @param partitionKey partition key
-     */
+    /** Partition key.
+     * @param partitionKey value */
     public void setPartitionKey(String partitionKey) {
         this.partitionKey = partitionKey;
     }
 
-    /**
-     * Returns the delivery status.
-     *
-     * @return {@code SUCCESS} or {@code FAILED}
-     */
+    /** {@code SUCCESS} or {@code FAILED}.
+     * @return value */
     public String getStatus() {
         return status;
     }
 
-    /**
-     * Sets the delivery status.
-     *
-     * @param status {@code SUCCESS} or {@code FAILED}
-     */
+    /** {@code SUCCESS} or {@code FAILED}.
+     * @param status value */
     public void setStatus(String status) {
         this.status = status;
     }
 
-    /**
-     * Returns the processing duration.
-     *
-     * @return duration in milliseconds
-     */
+    /** Duration in milliseconds.
+     * @return value */
     public long getDurationMs() {
         return durationMs;
     }
 
-    /**
-     * Sets the processing duration.
-     *
-     * @param durationMs duration in milliseconds
-     */
+    /** Duration in milliseconds.
+     * @param durationMs value */
     public void setDurationMs(long durationMs) {
         this.durationMs = durationMs;
     }
 
-    /**
-     * Returns the processing timestamp.
-     *
-     * @return ISO-8601 timestamp
-     */
+    /** ISO-8601 timestamp.
+     * @return value */
     public String getTimestamp() {
         return timestamp;
     }
 
-    /**
-     * Sets the processing timestamp.
-     *
-     * @param timestamp ISO-8601 timestamp
-     */
+    /** ISO-8601 timestamp.
+     * @param timestamp value */
     public void setTimestamp(String timestamp) {
         this.timestamp = timestamp;
     }
 
-    /**
-     * Returns the failure reason.
-     *
-     * @return error message, or {@code null} for successful attempts
-     */
+    /** Error message, or {@code null} for successful attempts.
+     * @return value */
     public String getErrorMessage() {
         return errorMessage;
     }
 
-    /**
-     * Sets the failure reason.
-     *
-     * @param errorMessage error message
-     */
+    /** Error message.
+     * @param errorMessage value */
     public void setErrorMessage(String errorMessage) {
         this.errorMessage = errorMessage;
     }
 
-    /**
-     * Returns the payload size.
-     *
-     * @return payload size in characters
-     */
+    /** Payload size in characters.
+     * @return value */
     public int getPayloadSize() {
         return payloadSize;
     }
 
-    /**
-     * Sets the payload size.
-     *
-     * @param payloadSize payload size in characters
-     */
+    /** Payload size in characters.
+     * @param payloadSize value */
     public void setPayloadSize(int payloadSize) {
         this.payloadSize = payloadSize;
     }
