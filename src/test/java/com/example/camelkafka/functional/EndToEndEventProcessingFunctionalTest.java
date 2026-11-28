@@ -22,6 +22,7 @@ import com.example.camelkafka.model.PublishRequest;
 import com.example.camelkafka.model.PublishResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -48,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "management.server.port="
 })
 @DirtiesContext
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Functional Test - End to End Event Flow and Admin Metrics")
 class EndToEndEventProcessingFunctionalTest {
 
@@ -58,9 +60,12 @@ class EndToEndEventProcessingFunctionalTest {
     void testFullEventPublishingAndAdminMetricsLifecycle() {
         // 1. Unauthenticated request to admin dashboard should redirect to login or be unauthorized
         ResponseEntity<String> unauthDashboard = restTemplate.getForEntity("/admin/dashboard", String.class);
-        assertTrue(unauthDashboard.getStatusCode().is3xxRedirection()
-                || unauthDashboard.getStatusCode() == HttpStatus.UNAUTHORIZED
-                || (unauthDashboard.getStatusCode() == HttpStatus.OK && unauthDashboard.getBody().contains("login")));
+        assertEquals(HttpStatus.OK, unauthDashboard.getStatusCode(),
+                "the unauthenticated dashboard must end on the login form");
+        org.assertj.core.api.Assertions.assertThat(unauthDashboard.getBody())
+                .contains("Admin Login - Camel Kafka Middleware")
+                .contains("/login")
+                .contains("_csrf");
 
         // 2. Regular user (ROLE_USER) accessing admin metrics must receive 403 Forbidden
         ResponseEntity<String> userMetrics = restTemplate.withBasicAuth("user", "user123")
@@ -104,7 +109,8 @@ class EndToEndEventProcessingFunctionalTest {
         assertEquals(3, metrics.getTotalSucceeded());
         assertEquals(0, metrics.getTotalFailed());
         assertEquals(100.0, metrics.getSuccessRatePercent());
-        assertTrue(metrics.getAverageLatencyMs() >= 0.0);
+        assertTrue(metrics.getAverageLatencyMs() > 0.0,
+                "three delivered events must produce a positive average latency");
 
         // Verify distribution
         assertEquals(2, metrics.getEventsByType().get("ORDER_PLACED"));
@@ -119,8 +125,10 @@ class EndToEndEventProcessingFunctionalTest {
         // 6. The browser dashboard requires a session; its rendering is covered
         // by AdminUiIntegrationTest. Here we verify the machine API boundary.
         ResponseEntity<String> unauthenticatedDashboard = restTemplate.getForEntity("/admin/dashboard", String.class);
-        assertTrue(unauthenticatedDashboard.getStatusCode().is3xxRedirection()
-                || unauthenticatedDashboard.getStatusCode() == HttpStatus.OK);
+        assertEquals(HttpStatus.OK, unauthenticatedDashboard.getStatusCode());
+        org.assertj.core.api.Assertions.assertThat(unauthenticatedDashboard.getBody())
+                .contains("Admin Login - Camel Kafka Middleware")
+                .contains("_csrf");
 
         // 7. Consume the admin observability snapshot and the public health projection
         ResponseEntity<com.example.camelkafka.observability.ObservabilitySnapshot> obsResp =

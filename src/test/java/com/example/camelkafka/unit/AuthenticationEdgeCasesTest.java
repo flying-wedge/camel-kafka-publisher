@@ -21,12 +21,14 @@ import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.security.AuthenticationEventListener;
 import com.example.camelkafka.security.ClientIpResolver;
 import com.example.camelkafka.security.LoginAttemptService;
+import com.example.camelkafka.security.LoginThrottleFilter;
 import com.example.camelkafka.security.SecurityAuditLogger;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
@@ -34,9 +36,11 @@ import org.springframework.security.authentication.event.AuthenticationSuccessEv
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.WebAuthenticationDetails;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @DisplayName("Unit Tests - authentication audit and resolver branches")
 class AuthenticationEdgeCasesTest {
@@ -82,6 +86,41 @@ class AuthenticationEdgeCasesTest {
     }
 
     @Test
+    @DisplayName("Records failures against the XFF-resolved address and locks it out")
+    void locksOutClientBehindTrustedProxy() throws Exception {
+        SecurityHardeningProperties hardening = new SecurityHardeningProperties();
+        hardening.setTrustedProxyRanges(List.of("10.0.0.0/8"));
+        hardening.setLoginMaxAttempts(2);
+        LoginAttemptService proxyAttempts = new LoginAttemptService(hardening, new SimpleMeterRegistry());
+        String resolved = new ClientIpResolver(hardening.getTrustedProxyRanges())
+                .resolve("10.0.0.5", "198.51.100.7, 10.0.0.9");
+        assertThat(resolved).isEqualTo("198.51.100.7");
+
+        proxyAttempts.recordFailure("admin", resolved);
+        proxyAttempts.recordFailure("admin", resolved);
+
+        assertThat(proxyAttempts.isLocked("admin", resolved)).isTrue();
+        assertThat(proxyAttempts.isLocked("other-user", "10.0.0.5")).isFalse();
+
+        LoginThrottleFilter filter = new LoginThrottleFilter(proxyAttempts, hardening,
+                new SecurityAuditLogger(new SimpleMeterRegistry()));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/login");
+        request.setServletPath("/login");
+        request.setRemoteAddr("10.0.0.5");
+        request.addHeader(ClientIpResolver.FORWARDED_FOR_HEADER, "198.51.100.7, 10.0.0.9");
+        request.setParameter("username", "admin");
+        request.addHeader("Accept", "application/json");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, (req, res) -> {
+            // a locked client must never reach the authentication filter
+        });
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isNotBlank();
+    }
+
+    @Test
     @DisplayName("Rejects invalid CIDR prefixes")
     void rejectsInvalidCidrPrefixes() {
         ClientIpResolver resolver = new ClientIpResolver(List.of(
@@ -102,13 +141,15 @@ class AuthenticationEdgeCasesTest {
 
     @Test
     @DisplayName("Resets the window after the counting period")
-    void resetsWindow() throws InterruptedException {
+    void resetsWindow() {
         SecurityHardeningProperties properties = new SecurityHardeningProperties();
         properties.setLoginMaxAttempts(2);
-        properties.setLoginAttemptWindowMs(1L);
+        properties.setLoginAttemptWindowMs(50L);
         LoginAttemptService shortWindow = new LoginAttemptService(properties, new SimpleMeterRegistry());
+        long firstAttemptAt = System.currentTimeMillis();
         shortWindow.recordFailure("admin", "192.0.2.1");
-        Thread.sleep(5L);
+        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
+                .until(() -> System.currentTimeMillis() - firstAttemptAt > 100L);
         shortWindow.recordFailure("admin", "192.0.2.1");
 
         assertThat(shortWindow.isLocked("admin", "192.0.2.1")).isFalse();

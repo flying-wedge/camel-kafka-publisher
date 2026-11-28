@@ -18,12 +18,14 @@
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.observability.CspNonceFilter;
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,13 +49,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Renders the admin dashboard through the full security and MVC stack and
  * asserts the actual HTML that a browser receives.
  */
+@LocalKafkaBroker
 @SpringBootTest(properties = {
-        "camel.component.kafka.brokers=localhost:9092",
         "app.kafka.default-topic=events.general",
         "app.ui.refresh-interval-ms=2500",
         "app.security.hardening.allow-metrics-reset=true"
 })
 @AutoConfigureMockMvc
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - Admin dashboard UI")
 class AdminUiIntegrationTest {
 
@@ -72,6 +75,12 @@ class AdminUiIntegrationTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(header().string("X-Frame-Options", "DENY"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(header().string("Permissions-Policy",
+                        "camera=(), microphone=(), geolocation=(), payment=()"))
+                .andExpect(header().string("Cross-Origin-Opener-Policy", "same-origin"))
+                .andExpect(header().string("Cross-Origin-Embedder-Policy", "require-corp"))
+                .andExpect(header().string("Cross-Origin-Resource-Policy", "same-origin"))
                 .andExpect(header().exists(CspNonceFilter.HEADER_NAME))
                 .andReturn();
 

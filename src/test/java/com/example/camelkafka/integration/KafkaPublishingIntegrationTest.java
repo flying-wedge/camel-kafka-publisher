@@ -28,6 +28,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
@@ -52,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "app.kafka.default-topic=events.general"
 })
 @DirtiesContext
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 class KafkaPublishingIntegrationTest {
 
     @Autowired
@@ -77,7 +79,8 @@ class KafkaPublishingIntegrationTest {
         assertEquals("SUCCESS", response.getStatus());
         assertEquals(testTopic, response.getTopic());
         assertNotNull(response.getCorrelationId());
-        assertTrue(response.getDurationMs() >= 0);
+        assertTrue(response.getDurationMs() > 0,
+                "a publish through Camel and Kafka takes measurable time");
 
         // Verify message was delivered to Kafka topic
         Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(

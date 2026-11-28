@@ -41,10 +41,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -297,9 +299,12 @@ class EventPublisherServiceTest {
     @Test
     @DisplayName("Stops a batch once its wall-clock budget is exhausted")
     void capsBatchDuration() {
+        long batchStart = System.currentTimeMillis();
         publishingProperties.setMaxBatchDurationMs(1L);
         org.mockito.Mockito.doAnswer(invocation -> {
-            Thread.sleep(10L);
+            // Wait for the configured budget to expire without a tight sleep.
+            await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
+                    .until(() -> System.currentTimeMillis() - batchStart > 1L);
             return null;
         }).when(producerTemplate).sendBodyAndHeaders(anyString(), any(), anyMap());
 
@@ -322,6 +327,52 @@ class EventPublisherServiceTest {
         assertThat(responses).extracting(PublishResponse::getStatus).containsOnly("SUCCESS");
         verify(producerTemplate, org.mockito.Mockito.times(2))
                 .sendBodyAndHeaders(anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("A duplicate result during a half-open probe leaves the circuit usable")
+    void duplicateDoesNotWedgeHalfOpenCircuit() {
+        publishingProperties.setCircuitFailureThreshold(1);
+        publishingProperties.setCircuitOpenMs(50L);
+        doThrow(new IllegalStateException("outage"))
+                .when(producerTemplate).sendBodyAndHeaders(anyString(), any(), anyMap());
+
+        assertThat(publisherService.publishEvent(new PublishRequest("ORDER", "events.orders", null, "body"))
+                .getErrorCode()).isEqualTo(PublishErrorCode.DELIVERY_FAILED.getCode());
+        assertThat(guard.isOpen()).isTrue();
+
+        idempotencyStore.claim("wedge-duplicate");
+        idempotencyStore.complete("wedge-duplicate");
+        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+
+        PublishRequest duplicate = new PublishRequest("ORDER", "events.orders", null, "body");
+        duplicate.setIdempotencyKey("wedge-duplicate");
+        assertThat(publisherService.publishEvent(duplicate).getDuplicate()).isTrue();
+
+        await().atMost(Duration.ofSeconds(2)).until(guard::allowRequest);
+    }
+
+    @Test
+    @DisplayName("An in-progress result during a half-open probe leaves the circuit usable")
+    void inProgressDoesNotWedgeHalfOpenCircuit() {
+        publishingProperties.setCircuitFailureThreshold(1);
+        publishingProperties.setCircuitOpenMs(50L);
+        doThrow(new IllegalStateException("outage"))
+                .when(producerTemplate).sendBodyAndHeaders(anyString(), any(), anyMap());
+
+        assertThat(publisherService.publishEvent(new PublishRequest("ORDER", "events.orders", null, "body"))
+                .getErrorCode()).isEqualTo(PublishErrorCode.DELIVERY_FAILED.getCode());
+        assertThat(guard.isOpen()).isTrue();
+
+        idempotencyStore.claim("wedge-in-progress");
+        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+
+        PublishRequest inProgress = new PublishRequest("ORDER", "events.orders", null, "body");
+        inProgress.setIdempotencyKey("wedge-in-progress");
+        assertThat(publisherService.publishEvent(inProgress).getErrorCode())
+                .isEqualTo(PublishErrorCode.IDEMPOTENCY_IN_PROGRESS.getCode());
+
+        await().atMost(Duration.ofSeconds(2)).until(guard::allowRequest);
     }
 
     @Test

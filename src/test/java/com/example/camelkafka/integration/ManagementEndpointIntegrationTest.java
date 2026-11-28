@@ -18,8 +18,10 @@
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.observability.CorrelationIdFilter;
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -37,12 +39,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Verifies that management endpoints live on a dedicated port and are not
  * anonymously reachable on the application port.
  */
+@LocalKafkaBroker
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
         "management.server.port=0",
-        "management.endpoint.health.show-details=never",
-        "camel.component.kafka.brokers=localhost:9092"
+        "management.endpoint.health.show-details=never"
 })
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - dedicated management port")
 class ManagementEndpointIntegrationTest {
 
@@ -70,7 +73,7 @@ class ManagementEndpointIntegrationTest {
     void prometheusNotOnApplicationPort() throws Exception {
         HttpResponse<String> response = get(applicationPort, "/actuator/prometheus");
 
-        assertThat(response.statusCode()).isIn(302, 401, 403, 404);
+        assertThat(response.statusCode()).isEqualTo(404);
     }
 
     @Test
@@ -78,10 +81,10 @@ class ManagementEndpointIntegrationTest {
     void healthDetailsHidden() throws Exception {
         HttpResponse<String> response = get(managementPort, "/actuator/health");
 
-        // Kafka is intentionally unavailable in this test, so the overall
-        // status may be DOWN; the important property is that details stay hidden.
-        assertThat(response.statusCode()).isIn(200, 503);
-        assertThat(response.body()).contains("\"status\"");
+        // Kafka is intentionally unavailable in this test, so the readiness
+        // indicator reports DOWN while the response still hides every detail.
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.body()).contains("\"status\":\"DOWN\"");
         assertThat(response.body()).doesNotContain("components");
     }
 

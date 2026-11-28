@@ -17,12 +17,15 @@
 
 package com.example.camelkafka.integration;
 
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -32,17 +35,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Negative request-validation tests for the event API.
  */
-@SpringBootTest(properties = {
-        "camel.component.kafka.brokers=localhost:9092",
-        "app.kafka.default-topic=events.general"
-})
+@LocalKafkaBroker
+@SpringBootTest(properties = "app.kafka.default-topic=events.general")
 @AutoConfigureMockMvc
 @WithMockUser(username = "publisher", roles = "USER")
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - publish request validation")
 class PublishValidationIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rejects an unauthenticated machine publish before request validation")
+    void rejectsUnauthenticatedPublish() throws Exception {
+        mockMvc.perform(post("/api/v1/events/publish")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventType\":\"ORDER\",\"payload\":{}}"))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     @DisplayName("Rejects a null element in a batch with 400 instead of a server error")

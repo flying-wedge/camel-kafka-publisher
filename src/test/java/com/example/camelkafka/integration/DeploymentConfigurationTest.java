@@ -17,8 +17,10 @@
 
 package com.example.camelkafka.integration;
 
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
@@ -34,7 +36,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Verifies the operational timeout chain and the security-relevant Kubernetes
  * manifest properties that unit tests cannot exercise.
  */
-@SpringBootTest(properties = "camel.component.kafka.brokers=localhost:9092")
+@LocalKafkaBroker
+@SpringBootTest
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - deployment configuration")
 class DeploymentConfigurationTest {
 

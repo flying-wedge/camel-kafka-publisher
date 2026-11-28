@@ -18,6 +18,7 @@
 package com.example.camelkafka.integration;
 
 import com.example.camelkafka.route.KafkaProducerRoute;
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.apache.camel.CamelContext;
 import org.apache.camel.CamelExecutionException;
 import org.apache.camel.ProducerTemplate;
@@ -28,6 +29,7 @@ import org.apache.camel.test.spring.junit6.CamelSpringBootTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
@@ -44,8 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies that a failing DLQ endpoint does not lose events: the exchange is
  * persisted to the local fallback store instead.
  */
+@LocalKafkaBroker
 @SpringBootTest(properties = {
-        "camel.component.kafka.brokers=localhost:9092",
         "app.kafka.default-topic=events.general",
         "app.kafka.dead-letter-endpoint=mock:dlq-fail",
         "app.publishing.max-redeliveries=0",
@@ -55,6 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 })
 @CamelSpringBootTest
 @DirtiesContext
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - DLQ fallback")
 class DlqFallbackRouteCamelTest {
 

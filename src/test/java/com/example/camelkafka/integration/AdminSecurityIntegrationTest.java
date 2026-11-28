@@ -31,6 +31,7 @@ import com.example.camelkafka.security.SecurityAuditLogger;
 import com.example.camelkafka.service.MessageMetricsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -50,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         ObservabilityRestController.class
 })
 @Import(SecurityConfig.class)
+@Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 class AdminSecurityIntegrationTest {
 
     @Autowired

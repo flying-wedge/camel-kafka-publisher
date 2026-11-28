@@ -31,10 +31,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 
+import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
@@ -107,8 +109,10 @@ class KafkaConnectivityHealthIndicatorTest {
         KafkaConnectivityHealthIndicator cached =
                 new KafkaConnectivityHealthIndicator(adminClient, 1000, 60_000);
 
-        assertThat(cached.health().getStatus()).isEqualTo(Status.DOWN);
-        assertThat(cached.health().getStatus()).isEqualTo(Status.DOWN);
+        Health first = cached.health();
+        assertThat(first.getStatus()).isEqualTo(Status.DOWN);
+        assertThat(first.getDetails()).containsEntry("cached", false);
+        assertThat(cached.health()).isSameAs(first);
         org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(1))
                 .describeCluster(any(DescribeClusterOptions.class));
     }
@@ -119,8 +123,10 @@ class KafkaConnectivityHealthIndicatorTest {
         when(clusterIdFuture.get(anyLong(), any(TimeUnit.class))).thenReturn("cluster-1");
         KafkaConnectivityHealthIndicator cached =
                 new KafkaConnectivityHealthIndicator(adminClient, 1000, 1);
+        long firstProbeAt = System.currentTimeMillis();
         cached.health();
-        Thread.sleep(5L);
+        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
+                .until(() -> System.currentTimeMillis() - firstProbeAt > 10L);
         cached.health();
 
         org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(2))

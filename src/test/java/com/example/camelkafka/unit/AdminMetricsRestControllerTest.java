@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -53,7 +54,6 @@ class AdminMetricsRestControllerTest {
 
     @BeforeEach
     void setUp() {
-        org.mockito.Mockito.lenient().when(hardeningProperties.isAllowMetricsReset()).thenReturn(true);
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -77,6 +77,8 @@ class AdminMetricsRestControllerTest {
 
     @Test
     void testResetMetrics() throws Exception {
+        when(hardeningProperties.isAllowMetricsReset()).thenReturn(true);
+
         mockMvc.perform(post("/api/v1/admin/metrics/reset"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
@@ -90,5 +92,7 @@ class AdminMetricsRestControllerTest {
 
         mockMvc.perform(post("/api/v1/admin/metrics/reset"))
                 .andExpect(status().isForbidden());
+
+        verifyNoInteractions(metricsService);
     }
 }

@@ -20,6 +20,7 @@ package com.example.camelkafka.unit;
 import com.example.camelkafka.model.EventMessage;
 import com.example.camelkafka.route.KafkaProducerRoute;
 import com.example.camelkafka.service.MessageMetricsService;
+import com.example.camelkafka.support.LocalKafkaBroker;
 import org.apache.camel.CamelContext;
 import org.apache.camel.CamelExecutionException;
 import org.apache.camel.ProducerTemplate;
@@ -44,14 +45,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@LocalKafkaBroker
 @SpringBootTest(properties = {
-        "camel.component.kafka.brokers=localhost:9092",
         "app.kafka.default-topic=events.general",
         "app.publishing.max-redeliveries=0",
         "app.publishing.redelivery-delay-ms=0"
 })
 @CamelSpringBootTest
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @DisplayName("Unit Tests - Camel KafkaProducerRoute with Mock Endpoints")
 class KafkaProducerRouteCamelTest {
 
@@ -64,14 +65,19 @@ class KafkaProducerRouteCamelTest {
     @Autowired
     private MessageMetricsService metricsService;
 
+    private static boolean routeAdvised;
+
     @BeforeEach
     void setUp() throws Exception {
         metricsService.resetMetrics();
 
-        // Replace Kafka producer endpoint with mock endpoint
-        AdviceWith.adviceWith(camelContext, "kafka-event-publisher-route", a -> {
-            a.weaveById("kafka-producer-endpoint").replace().to("mock:kafka-output");
-        });
+        // The context is reused across methods; advice can only be applied once.
+        if (!routeAdvised) {
+            AdviceWith.adviceWith(camelContext, "kafka-event-publisher-route", a -> {
+                a.weaveById("kafka-producer-endpoint").replace().to("mock:kafka-output");
+            });
+            routeAdvised = true;
+        }
     }
 
     @Test
