@@ -36,8 +36,10 @@
         <checkstyle.plugin.version>3.6.0</checkstyle.plugin.version>
         <checkstyle.version>10.12.4</checkstyle.version>
         <pmd.plugin.version>3.28.0</pmd.plugin.version>
-        <spotbugs.plugin.version>4.9.8.0</spotbugs.plugin.version>
+        <spotbugs.plugin.version>4.10.5.0</spotbugs.plugin.version>
         <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
+        <!-- Pinned: exec:java is used to drive the Playwright CLI in CI. -->
+        <exec.plugin.version>3.7.0</exec.plugin.version>
     </properties>
 
     <dependencyManagement>
@@ -385,6 +387,11 @@
             <version>1.65.1</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -392,6 +399,15 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <!-- Used by CI/Makefile to install the Playwright browser (test scope). -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.plugin.version}</version>
+                <configuration>
+                    <classpathScope>test</classpathScope>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -406,7 +422,6 @@
                     <systemPropertyVariables>
                         <!-- Docker is required by default; opt out locally with -DskipDockerTests=true. -->
                         <skipDockerTests>${skipDockerTests}</skipDockerTests>
-                        <CI>${env.CI}</CI>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -420,8 +435,14 @@
                     <excludes>
                         <!-- Bootstrap entry point only: no business logic. -->
                         <exclude>com/example/camelkafka/CamelKafkaApplication.class</exclude>
-                        <!-- Pure compile-time constant holders have no executable logic. -->
-                        <exclude>com/example/camelkafka/api/**</exclude>
+                        <!-- Pure compile-time constant holders have no executable logic.
+                             List them explicitly so new logic added under api/ is still gated. -->
+                        <exclude>com/example/camelkafka/api/ApiPaths.class</exclude>
+                        <exclude>com/example/camelkafka/api/ApiRoles.class</exclude>
+                        <exclude>com/example/camelkafka/api/ApiSecurity.class</exclude>
+                        <exclude>com/example/camelkafka/api/ApiTags.class</exclude>
+                        <exclude>com/example/camelkafka/api/AppStatus.class</exclude>
+                        <exclude>com/example/camelkafka/api/MdcKeys.class</exclude>
                         <exclude>**/package-info.class</exclude>
                     </excludes>
                 </configuration>
@@ -606,7 +627,7 @@
             <plugin>
                 <groupId>com.github.spotbugs</groupId>
                 <artifactId>spotbugs-maven-plugin</artifactId>
-                <version>4.10.5.0</version>
+                <version>${spotbugs.plugin.version}</version>
                 <dependencies>
                     <!-- Newer ASM understands the class-file version of the JDK running the build. -->
                     <dependency>
