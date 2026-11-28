@@ -40,9 +40,11 @@ import java.io.IOException;
  * 429 with a {@code Retry-After} header; the login page renders a dedicated
  * message for browsers.</p>
  *
- * <p>Form parameters are read by the servlet container, outside the
- * size-limiting body wrapper, so an oversized form body is rejected from its
- * declared {@code Content-Length} before any parameter is parsed.</p>
+ * <p>Form parameters are normally decoded by the servlet container, outside
+ * any body wrapper. An oversized form body is therefore rejected from its
+ * declared {@code Content-Length} first, and is then re-read through a bounded
+ * wrapper that decodes the parameters itself. A chunked request, or one with a
+ * forged length, is rejected before {@code getParameter()} can parse it.</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
@@ -104,12 +106,21 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        HttpServletRequest forwarded = request;
         if (ApiPaths.LOGIN.equals(request.getServletPath()) && "POST".equalsIgnoreCase(request.getMethod())) {
-            if (isFormEncoded(request) && request.getContentLengthLong() > maxRequestBytes) {
-                response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
-                return;
+            if (isFormEncoded(request)) {
+                if (request.getContentLengthLong() > maxRequestBytes) {
+                    response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
+                    return;
+                }
+                try {
+                    forwarded = new FormBodyRequestWrapper(request, maxRequestBytes);
+                } catch (SizeLimitingInputStream.PayloadTooLargeException ex) {
+                    response.sendError(HttpStatus.PAYLOAD_TOO_LARGE.value(), "Request body too large");
+                    return;
+                }
             }
-            String username = request.getParameter("username");
+            String username = forwarded.getParameter("username");
             String client = clientIpResolver.resolve(request.getRemoteAddr(),
                     request.getHeader(ClientIpResolver.FORWARDED_FOR_HEADER));
             if (attempts.isLocked(username, client)) {
@@ -124,7 +135,7 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
                 return;
             }
         }
-        filterChain.doFilter(request, response);
+        filterChain.doFilter(forwarded, response);
     }
 
     private boolean isFormEncoded(HttpServletRequest request) {

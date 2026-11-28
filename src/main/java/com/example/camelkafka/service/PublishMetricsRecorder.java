@@ -18,6 +18,7 @@
 package com.example.camelkafka.service;
 
 import com.example.camelkafka.api.EventHeaders;
+import com.example.camelkafka.security.SensitiveDataSanitizer;
 import org.apache.camel.Exchange;
 import org.apache.camel.component.kafka.KafkaConstants;
 import org.slf4j.Logger;
@@ -81,15 +82,18 @@ public final class PublishMetricsRecorder {
         long duration = duration(exchange);
 
         Exception cause = exchange.getProperty(Exchange.EXCEPTION_CAUGHT, Exception.class);
-        String errorMsg = Optional.ofNullable(cause).map(Throwable::getMessage)
+        String detail = Optional.ofNullable(cause).map(Throwable::getMessage)
                 .orElse("Unknown Kafka publication error");
+        // Only a sanitized reason may reach the metrics model, the DLQ headers
+        // or any admin response. The unsanitized detail stays in this log line.
+        String errorMsg = SensitiveDataSanitizer.sanitize(detail);
 
         metricsService.recordFailure(correlationId, eventType, topic, key, duration, errorMsg, payloadSize);
         exchange.getIn().setHeader(EventHeaders.ORIGINAL_TOPIC, topic);
         exchange.getIn().setHeader(EventHeaders.FAILURE_REASON, errorMsg);
         exchange.getIn().setHeader(EventHeaders.FAILURE_TIMESTAMP, System.currentTimeMillis());
         LOG.error("kafka_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
-                eventType, topic, correlationId, duration, errorMsg);
+                eventType, topic, correlationId, duration, detail);
     }
 
     private static String header(Exchange exchange, String name) {

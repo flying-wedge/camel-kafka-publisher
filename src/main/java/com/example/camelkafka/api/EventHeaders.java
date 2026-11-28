@@ -50,6 +50,12 @@ public final class EventHeaders {
     public static final String PROPERTY_START_TIME = "PublishStartTime";
 
     /**
+     * Marker set on exchanges created by a DLQ replay. A failed replay must be
+     * recorded but must not be dead-lettered again into the file being replayed.
+     */
+    public static final String REPLAY_MARKER = "X-Dlq-Replay";
+
+    /**
      * Prevents instantiation of this constants holder.
      */
     private EventHeaders() {

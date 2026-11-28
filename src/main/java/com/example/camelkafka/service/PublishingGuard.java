@@ -17,12 +17,16 @@
 
 package com.example.camelkafka.service;
 
+import com.example.camelkafka.api.TestIntrospection;
 import com.example.camelkafka.config.PublishingProperties;
 import com.example.camelkafka.model.PublishErrorCode;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -31,25 +35,67 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>After a configurable number of consecutive failures the circuit opens and
  * requests fail immediately instead of occupying request threads until the
  * Kafka delivery timeout. After the open period one probe is allowed; a
- * success closes the circuit, a failure re-opens it.</p>
+ * success closes the circuit, a failure re-opens it. The current circuit state
+ * is exported as the {@value #METRIC_CIRCUITS_OPEN} gauge whenever a
+ * {@link MeterRegistry} is supplied.</p>
  */
 @Component
 public class PublishingGuard {
 
+    /** Name of the gauge reporting an open circuit as {@code 1} (otherwise {@code 0}). */
+    public static final String METRIC_CIRCUITS_OPEN = "publishing.circuits.open";
+
     private static final Logger LOG = LoggerFactory.getLogger(PublishingGuard.class);
 
     private final PublishingProperties properties;
+    private final Clock clock;
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private volatile long openUntil;
     private volatile boolean probeInFlight;
 
     /**
-     * Creates the guard.
+     * Creates the guard for direct construction with the system clock.
      *
      * @param properties threshold and open duration
      */
     public PublishingGuard(PublishingProperties properties) {
+        this(properties, Clock.systemUTC(), null);
+    }
+
+    /**
+     * Creates the guard with the system clock and registers the circuit gauge.
+     *
+     * @param properties threshold and open duration
+     * @param meterRegistry registry for the circuit-state gauge
+     */
+    @Autowired
+    public PublishingGuard(PublishingProperties properties, MeterRegistry meterRegistry) {
+        this(properties, Clock.systemUTC(), meterRegistry);
+    }
+
+    /**
+     * Creates the guard with an injectable clock, for deterministic tests.
+     *
+     * @param properties threshold and open duration
+     * @param clock time source used for the open window
+     */
+    public PublishingGuard(PublishingProperties properties, Clock clock) {
+        this(properties, clock, null);
+    }
+
+    /**
+     * Creates the guard with an injectable clock and an optional meter registry.
+     *
+     * @param properties threshold and open duration
+     * @param clock time source used for the open window
+     * @param meterRegistry registry for the circuit-state gauge, or {@code null} when unmanaged
+     */
+    public PublishingGuard(PublishingProperties properties, Clock clock, MeterRegistry meterRegistry) {
         this.properties = properties;
+        this.clock = clock;
+        if (meterRegistry != null) {
+            meterRegistry.gauge(METRIC_CIRCUITS_OPEN, this, guard -> guard.isOpen() ? 1.0d : 0.0d);
+        }
     }
 
     /**
@@ -58,7 +104,7 @@ public class PublishingGuard {
      * @return {@code true} when the circuit is closed or a probe may run
      */
     public synchronized boolean allowRequest() {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         if (openUntil == 0L) {
             return true;
         }
@@ -93,7 +139,7 @@ public class PublishingGuard {
         probeInFlight = false;
         int failures = consecutiveFailures.incrementAndGet();
         if (failures >= properties.getCircuitFailureThreshold()) {
-            openUntil = System.currentTimeMillis() + properties.getCircuitOpenMs();
+            openUntil = clock.millis() + properties.getCircuitOpenMs();
             LOG.warn("publish_circuit_open failures={} openMs={}", failures, properties.getCircuitOpenMs());
         }
     }
@@ -113,8 +159,14 @@ public class PublishingGuard {
     /**
      * Resolves a half-open probe with a delivery outcome.
      *
+     * <p>Test-support introspection helper: tests use this to drive a probe to
+     * a deterministic outcome without issuing a real publication. Application
+     * code should call {@link #recordSuccess()} or {@link #recordFailure()}
+     * from the actual delivery callback.</p>
+     *
      * @param success whether the probed delivery succeeded
      */
+    @TestIntrospection
     public void completeProbe(boolean success) {
         if (success) {
             recordSuccess();
@@ -126,8 +178,12 @@ public class PublishingGuard {
     /**
      * Returns whether a half-open probe is currently in flight.
      *
+     * <p>Test-support introspection helper used to assert circuit transitions;
+     * production code should rely on {@link #allowRequest()}.</p>
+     *
      * @return {@code true} while a probe has not been resolved
      */
+    @TestIntrospection
     public synchronized boolean isProbeInFlight() {
         return probeInFlight;
     }
@@ -138,7 +194,7 @@ public class PublishingGuard {
      * @return {@code true} when requests are rejected
      */
     public boolean isOpen() {
-        return openUntil > System.currentTimeMillis();
+        return openUntil > clock.millis();
     }
 
     /**
@@ -156,7 +212,7 @@ public class PublishingGuard {
      * @return seconds until a probe is allowed, or {@code 0}
      */
     public long retryAfterSeconds() {
-        long remaining = openUntil - System.currentTimeMillis();
+        long remaining = openUntil - clock.millis();
         return remaining > 0 ? Math.max(1L, remaining / 1000L) : 0L;
     }
 }

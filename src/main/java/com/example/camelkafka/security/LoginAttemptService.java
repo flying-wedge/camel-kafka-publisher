@@ -22,8 +22,10 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -65,18 +67,32 @@ public class LoginAttemptService {
     private static final String UNKNOWN = "unknown";
 
     private final SecurityHardeningProperties properties;
+    private final Clock clock;
     private final Map<String, Attempt> attempts = new ConcurrentHashMap<>();
     private final Counter failureCounter;
     private final Counter lockoutCounter;
 
     /**
-     * Creates the service.
+     * Creates the service with the system clock.
      *
      * @param properties lockout thresholds
      * @param meterRegistry registry for authentication counters
      */
+    @Autowired
     public LoginAttemptService(SecurityHardeningProperties properties, MeterRegistry meterRegistry) {
+        this(properties, meterRegistry, Clock.systemUTC());
+    }
+
+    /**
+     * Creates the service with an injectable clock for deterministic lockout tests.
+     *
+     * @param properties lockout thresholds
+     * @param meterRegistry registry for authentication counters
+     * @param clock time source used for counting windows and lockouts
+     */
+    public LoginAttemptService(SecurityHardeningProperties properties, MeterRegistry meterRegistry, Clock clock) {
         this.properties = properties;
+        this.clock = clock;
         this.failureCounter = Counter.builder(METRIC_LOGIN_FAILURES)
                 .description("Failed login attempts").register(meterRegistry);
         this.lockoutCounter = Counter.builder(METRIC_LOGIN_LOCKOUTS)
@@ -101,7 +117,7 @@ public class LoginAttemptService {
      * @param clientAddress resolved client address
      */
     public void recordFailure(String scope, String username, String clientAddress) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         failureCounter.increment();
         register(scopeKey(scope, usernameKey(username)), now);
         register(scopeKey(scope, addressKey(clientAddress)), now);
@@ -150,7 +166,7 @@ public class LoginAttemptService {
      * @return {@code true} when authentication must be refused
      */
     public boolean isLocked(String scope, String username, String clientAddress) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         return isLocked(scopeKey(scope, usernameKey(username)), now)
                 || isLocked(scopeKey(scope, addressKey(clientAddress)), now);
     }
@@ -175,7 +191,7 @@ public class LoginAttemptService {
      * @return remaining lockout in seconds, or {@code 0}
      */
     public long retryAfterSeconds(String scope, String username, String clientAddress) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         long until = Math.max(lockUntil(scopeKey(scope, usernameKey(username)), now),
                 lockUntil(scopeKey(scope, addressKey(clientAddress)), now));
         return until > now ? Math.max(1L, (until - now) / 1000L) : 0L;

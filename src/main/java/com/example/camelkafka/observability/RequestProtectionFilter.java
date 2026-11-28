@@ -35,6 +35,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -78,6 +79,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
 
     private final SecurityHardeningProperties properties;
     private final ClientIpResolver clientIpResolver;
+    private final Clock clock;
     private final Map<String, ClientWindow> clients = new ConcurrentHashMap<>();
 
     /**
@@ -86,7 +88,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
      * @param properties externalized limits
      */
     public RequestProtectionFilter(SecurityHardeningProperties properties) {
-        this(properties, new ClientIpResolver(properties.getTrustedProxyRanges()));
+        this(properties, new ClientIpResolver(properties.getTrustedProxyRanges()), Clock.systemUTC());
     }
 
     /**
@@ -97,8 +99,31 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
      */
     @Autowired
     public RequestProtectionFilter(SecurityHardeningProperties properties, ClientIpResolver clientIpResolver) {
+        this(properties, clientIpResolver, Clock.systemUTC());
+    }
+
+    /**
+     * Creates the filter with an injectable clock for deterministic tests.
+     *
+     * @param properties externalized limits
+     * @param clock time source used for rate-limit windows
+     */
+    public RequestProtectionFilter(SecurityHardeningProperties properties, Clock clock) {
+        this(properties, new ClientIpResolver(properties.getTrustedProxyRanges()), clock);
+    }
+
+    /**
+     * Creates the filter with a shared resolver and an injectable clock.
+     *
+     * @param properties externalized limits
+     * @param clientIpResolver shared client-address resolver
+     * @param clock time source used for rate-limit windows
+     */
+    public RequestProtectionFilter(SecurityHardeningProperties properties, ClientIpResolver clientIpResolver,
+                                   Clock clock) {
         this.properties = properties;
         this.clientIpResolver = clientIpResolver;
+        this.clock = clock;
     }
 
     /**
@@ -175,14 +200,14 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
     }
 
     private ClientWindow currentWindow(String client) {
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
         long windowId = now / WINDOW_MS;
         return clients.compute(client, (key, existing) -> {
             if (existing != null && existing.windowId == windowId) {
                 existing.touch(now);
                 return existing;
             }
-            return new ClientWindow(windowId);
+            return new ClientWindow(windowId, now);
         });
     }
 
@@ -198,7 +223,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
         if (overflow <= 0) {
             return;
         }
-        long currentWindow = System.currentTimeMillis() / WINDOW_MS;
+        long currentWindow = clock.millis() / WINDOW_MS;
         Comparator<Map.Entry<String, ClientWindow>> order = Comparator
                 .comparingLong((Map.Entry<String, ClientWindow> entry) ->
                         entry.getValue().windowId < currentWindow ? 0L : 1L)
@@ -238,8 +263,12 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
         private volatile long lastAccess;
 
         private ClientWindow(long windowId) {
+            this(windowId, System.currentTimeMillis());
+        }
+
+        private ClientWindow(long windowId, long now) {
             this.windowId = windowId;
-            this.lastAccess = System.currentTimeMillis();
+            this.lastAccess = now;
         }
 
         private void touch(long now) {

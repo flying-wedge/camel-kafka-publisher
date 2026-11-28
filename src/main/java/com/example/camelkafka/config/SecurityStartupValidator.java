@@ -23,6 +23,7 @@ import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -42,6 +43,9 @@ public class SecurityStartupValidator implements InitializingBean {
             SecurityProperties.LEGACY_ADMIN_PASSWORD,
             SecurityProperties.LEGACY_USER_PASSWORD,
             "password", "changeme", "change-me", "secret", "admin", "user");
+
+    /** Example-value prefixes that must never become real credentials. */
+    private static final List<String> PLACEHOLDER_PREFIXES = List.of("replace-with-", "change-me", "your-");
 
     private final SecurityProperties properties;
     private final Environment environment;
@@ -81,8 +85,15 @@ public class SecurityStartupValidator implements InitializingBean {
         if (local) {
             return;
         }
-        String normalized = user.getPassword().trim().toLowerCase(Locale.ROOT);
-        if (WEAK_PASSWORDS.contains(normalized)) {
+        String normalizedUsername = user.getUsername().trim().toLowerCase(Locale.ROOT);
+        String normalizedPassword = user.getPassword().trim().toLowerCase(Locale.ROOT);
+        if (isPlaceholder(normalizedUsername) || isPlaceholder(normalizedPassword)) {
+            throw new IllegalStateException("Refusing to start with a placeholder credential for '"
+                    + label + "': example values such as 'replace-with-...', 'change-me...' and 'your-...' "
+                    + "must be replaced with real APP_SECURITY_" + label.toUpperCase(Locale.ROOT)
+                    + "_USERNAME / PASSWORD values outside local development profiles.");
+        }
+        if (WEAK_PASSWORDS.contains(normalizedPassword)) {
             throw new IllegalStateException("Refusing to start with a well-known default password for '"
                     + user.getUsername() + "'. Set APP_SECURITY_" + label.toUpperCase(Locale.ROOT)
                     + "_PASSWORD to a strong secret.");
@@ -91,5 +102,9 @@ public class SecurityStartupValidator implements InitializingBean {
             throw new IllegalStateException("Password for '" + user.getUsername()
                     + "' must be at least 12 characters outside local development profiles.");
         }
+    }
+
+    private static boolean isPlaceholder(String normalized) {
+        return PLACEHOLDER_PREFIXES.stream().anyMatch(normalized::startsWith);
     }
 }
