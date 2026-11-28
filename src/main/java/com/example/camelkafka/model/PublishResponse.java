@@ -73,9 +73,7 @@ public class PublishResponse {
     @Schema(description = "Whether the event was suppressed as a duplicate")
     private Boolean duplicate;
 
-    /**
-     * Creates an empty response for Jackson deserialization.
-     */
+    /** Creates an empty response for Jackson deserialization. */
     public PublishResponse() {
     }
 
@@ -158,164 +156,110 @@ public class PublishResponse {
         return response;
     }
 
-    /**
-     * Returns the correlation identifier.
-     *
-     * @return correlation identifier
-     */
+    /** Correlation identifier.
+     * @return value */
     public String getCorrelationId() {
         return correlationId;
     }
 
-    /**
-     * Sets the correlation identifier.
-     *
-     * @param correlationId correlation identifier
-     */
+    /** Correlation identifier.
+     * @param correlationId value */
     public void setCorrelationId(String correlationId) {
         this.correlationId = correlationId;
     }
 
-    /**
-     * Returns the outcome status.
-     *
-     * @return {@code SUCCESS} or {@code FAILED}
-     */
+    /** {@code SUCCESS} or {@code FAILED}.
+     * @return value */
     public String getStatus() {
         return status;
     }
 
-    /**
-     * Sets the outcome status.
-     *
-     * @param status outcome status
-     */
+    /** Outcome status.
+     * @param status value */
     public void setStatus(String status) {
         this.status = status;
     }
 
-    /**
-     * Returns the human-readable outcome description.
-     *
-     * @return response message
-     */
+    /** Response message.
+     * @return value */
     public String getMessage() {
         return message;
     }
 
-    /**
-     * Sets the human-readable outcome description.
-     *
-     * @param message response message
-     */
+    /** Response message.
+     * @param message value */
     public void setMessage(String message) {
         this.message = message;
     }
 
-    /**
-     * Returns the target Kafka topic.
-     *
-     * @return topic name
-     */
+    /** Topic name.
+     * @return value */
     public String getTopic() {
         return topic;
     }
 
-    /**
-     * Sets the target Kafka topic.
-     *
-     * @param topic topic name
-     */
+    /** Topic name.
+     * @param topic value */
     public void setTopic(String topic) {
         this.topic = topic;
     }
 
-    /**
-     * Returns the business event type.
-     *
-     * @return event type
-     */
+    /** Event type.
+     * @return value */
     public String getEventType() {
         return eventType;
     }
 
-    /**
-     * Sets the business event type.
-     *
-     * @param eventType event type
-     */
+    /** Event type.
+     * @param eventType value */
     public void setEventType(String eventType) {
         this.eventType = eventType;
     }
 
-    /**
-     * Returns the epoch-millisecond response timestamp.
-     *
-     * @return response timestamp
-     */
+    /** Response timestamp.
+     * @return value */
     public Long getTimestamp() {
         return timestamp;
     }
 
-    /**
-     * Sets the response timestamp.
-     *
-     * @param timestamp epoch-millisecond timestamp
-     */
+    /** Epoch-millisecond timestamp.
+     * @param timestamp value */
     public void setTimestamp(Long timestamp) {
         this.timestamp = timestamp;
     }
 
-    /**
-     * Returns the processing duration.
-     *
-     * @return duration in milliseconds
-     */
+    /** Duration in milliseconds.
+     * @return value */
     public Long getDurationMs() {
         return durationMs;
     }
 
-    /**
-     * Sets the processing duration.
-     *
-     * @param durationMs duration in milliseconds
-     */
+    /** Duration in milliseconds.
+     * @param durationMs value */
     public void setDurationMs(Long durationMs) {
         this.durationMs = durationMs;
     }
 
-    /**
-     * Returns the stable error code.
-     *
-     * @return error code, or {@code null} on success
-     */
+    /** Error code, or {@code null} on success.
+     * @return value */
     public String getErrorCode() {
         return errorCode;
     }
 
-    /**
-     * Sets the stable error code.
-     *
-     * @param errorCode error code
-     */
+    /** Error code.
+     * @param errorCode value */
     public void setErrorCode(String errorCode) {
         this.errorCode = errorCode;
     }
 
-    /**
-     * Returns whether the event was suppressed as a duplicate.
-     *
-     * @return {@code true} for duplicate suppression
-     */
+    /** {@code true} for duplicate suppression.
+     * @return value */
     public Boolean getDuplicate() {
         return duplicate;
     }
 
-    /**
-     * Sets the duplicate flag.
-     *
-     * @param duplicate whether the event was suppressed
-     */
+    /** Whether the event was suppressed.
+     * @param duplicate value */
     public void setDuplicate(Boolean duplicate) {
         this.duplicate = duplicate;
     }

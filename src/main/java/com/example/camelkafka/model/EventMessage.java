@@ -66,9 +66,7 @@ public class EventMessage {
     @Schema(description = "Optional business metadata")
     private Map<String, String> metadata;
 
-    /**
-     * Creates an empty event with a generated identifier and timestamp.
-     */
+    /** Creates an empty event with a generated identifier and timestamp. */
     public EventMessage() {
         this.eventId = UUID.randomUUID().toString();
         this.timestamp = Instant.now().toString();
@@ -90,128 +88,86 @@ public class EventMessage {
         this.metadata = metadata;
     }
 
-    /**
-     * Returns the unique event identifier.
-     *
-     * @return event identifier
-     */
+    /** Event identifier.
+     * @return value */
     public String getEventId() {
         return eventId;
     }
 
-    /**
-     * Sets the unique event identifier.
-     *
-     * @param eventId event identifier
-     */
+    /** Event identifier.
+     * @param eventId value */
     public void setEventId(String eventId) {
         this.eventId = eventId;
     }
 
-    /**
-     * Returns the correlation identifier.
-     *
-     * @return correlation identifier
-     */
+    /** Correlation identifier.
+     * @return value */
     public String getCorrelationId() {
         return correlationId;
     }
 
-    /**
-     * Sets the correlation identifier.
-     *
-     * @param correlationId correlation identifier
-     */
+    /** Correlation identifier.
+     * @param correlationId value */
     public void setCorrelationId(String correlationId) {
         this.correlationId = correlationId;
     }
 
-    /**
-     * Returns the business event type.
-     *
-     * @return event type
-     */
+    /** Event type.
+     * @return value */
     public String getEventType() {
         return eventType;
     }
 
-    /**
-     * Sets the business event type.
-     *
-     * @param eventType event type
-     */
+    /** Event type.
+     * @param eventType value */
     public void setEventType(String eventType) {
         this.eventType = eventType;
     }
 
-    /**
-     * Returns the logical event source.
-     *
-     * @return event source
-     */
+    /** Event source.
+     * @return value */
     public String getSource() {
         return source;
     }
 
-    /**
-     * Sets the logical event source.
-     *
-     * @param source event source
-     */
+    /** Event source.
+     * @param source value */
     public void setSource(String source) {
         this.source = source;
     }
 
-    /**
-     * Returns the ISO-8601 creation timestamp.
-     *
-     * @return creation timestamp
-     */
+    /** Creation timestamp.
+     * @return value */
     public String getTimestamp() {
         return timestamp;
     }
 
-    /**
-     * Sets the creation timestamp.
-     *
-     * @param timestamp ISO-8601 timestamp
-     */
+    /** ISO-8601 timestamp.
+     * @param timestamp value */
     public void setTimestamp(String timestamp) {
         this.timestamp = timestamp;
     }
 
-    /**
-     * Returns the business payload.
-     *
-     * @return payload object
-     */
+    /** Payload object.
+     * @return value */
     public Object getPayload() {
         return payload;
     }
 
-    /**
-     * Sets the business payload.
-     *
-     * @param payload payload object
-     */
+    /** Payload object.
+     * @param payload value */
     public void setPayload(Object payload) {
         this.payload = payload;
     }
 
-    /**
-     * Returns the optional business metadata.
-     *
-     * @return metadata map, or {@code null} when absent
-     */
+    /** Metadata map, or {@code null} when absent.
+     * @return value */
     public Map<String, String> getMetadata() {
         return metadata;
     }
 
-    /**
-     * Sets the optional business metadata.
-     *
-     * @param metadata metadata map
-     */
+    /** Metadata map.
+     * @param metadata value */
     public void setMetadata(Map<String, String> metadata) {
         this.metadata = metadata;
     }

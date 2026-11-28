@@ -96,278 +96,186 @@ public class DashboardMetrics {
     @Schema(description = "Uptime of the metrics service in seconds", example = "3600")
     private long uptimeSeconds;
 
-    /**
-     * Creates an empty metrics snapshot.
-     */
+    /** Creates an empty metrics snapshot. */
     public DashboardMetrics() {
     }
 
-    /**
-     * Returns the total number of publish attempts.
-     *
-     * @return total processed count
-     */
+    /** Total publish attempts.
+     * @return value */
     public long getTotalProcessed() {
         return totalProcessed;
     }
 
-    /**
-     * Sets the total number of publish attempts.
-     *
-     * @param totalProcessed total processed count
-     */
+    /** Total publish attempts.
+     * @param totalProcessed value */
     public void setTotalProcessed(long totalProcessed) {
         this.totalProcessed = totalProcessed;
     }
 
-    /**
-     * Returns the number of successful deliveries.
-     *
-     * @return successful delivery count
-     */
+    /** Successful deliveries.
+     * @return value */
     public long getTotalSucceeded() {
         return totalSucceeded;
     }
 
-    /**
-     * Sets the number of successful deliveries.
-     *
-     * @param totalSucceeded successful delivery count
-     */
+    /** Successful deliveries.
+     * @param totalSucceeded value */
     public void setTotalSucceeded(long totalSucceeded) {
         this.totalSucceeded = totalSucceeded;
     }
 
-    /**
-     * Returns the number of failed deliveries.
-     *
-     * @return failed delivery count
-     */
+    /** Failed deliveries.
+     * @return value */
     public long getTotalFailed() {
         return totalFailed;
     }
 
-    /**
-     * Sets the number of failed deliveries.
-     *
-     * @param totalFailed failed delivery count
-     */
+    /** Failed deliveries.
+     * @param totalFailed value */
     public void setTotalFailed(long totalFailed) {
         this.totalFailed = totalFailed;
     }
 
-    /**
-     * Returns the successful delivery percentage.
-     *
-     * @return success rate in percent
-     */
+    /** Success rate in percent.
+     * @return value */
     public double getSuccessRatePercent() {
         return successRatePercent;
     }
 
-    /**
-     * Sets the successful delivery percentage.
-     *
-     * @param successRatePercent success rate in percent
-     */
+    /** Success rate in percent.
+     * @param successRatePercent value */
     public void setSuccessRatePercent(double successRatePercent) {
         this.successRatePercent = successRatePercent;
     }
 
-    /**
-     * Returns the failed delivery percentage.
-     *
-     * @return failure rate in percent
-     */
+    /** Failure rate in percent.
+     * @return value */
     public double getFailureRatePercent() {
         return failureRatePercent;
     }
 
-    /**
-     * Sets the failed delivery percentage.
-     *
-     * @param failureRatePercent failure rate in percent
-     */
+    /** Failure rate in percent.
+     * @param failureRatePercent value */
     public void setFailureRatePercent(double failureRatePercent) {
         this.failureRatePercent = failureRatePercent;
     }
 
-    /**
-     * Returns the average publishing latency.
-     *
-     * @return average latency in milliseconds
-     */
+    /** Average latency in milliseconds.
+     * @return value */
     public double getAverageLatencyMs() {
         return averageLatencyMs;
     }
 
-    /**
-     * Sets the average publishing latency.
-     *
-     * @param averageLatencyMs average latency in milliseconds
-     */
+    /** Average latency in milliseconds.
+     * @param averageLatencyMs value */
     public void setAverageLatencyMs(double averageLatencyMs) {
         this.averageLatencyMs = averageLatencyMs;
     }
 
-    /**
-     * Returns the minimum publishing latency.
-     *
-     * @return minimum latency in milliseconds
-     */
+    /** Minimum latency in milliseconds.
+     * @return value */
     public long getMinLatencyMs() {
         return minLatencyMs;
     }
 
-    /**
-     * Sets the minimum publishing latency.
-     *
-     * @param minLatencyMs minimum latency in milliseconds
-     */
+    /** Minimum latency in milliseconds.
+     * @param minLatencyMs value */
     public void setMinLatencyMs(long minLatencyMs) {
         this.minLatencyMs = minLatencyMs;
     }
 
-    /**
-     * Returns the maximum publishing latency.
-     *
-     * @return maximum latency in milliseconds
-     */
+    /** Maximum latency in milliseconds.
+     * @return value */
     public long getMaxLatencyMs() {
         return maxLatencyMs;
     }
 
-    /**
-     * Sets the maximum publishing latency.
-     *
-     * @param maxLatencyMs maximum latency in milliseconds
-     */
+    /** Maximum latency in milliseconds.
+     * @param maxLatencyMs value */
     public void setMaxLatencyMs(long maxLatencyMs) {
         this.maxLatencyMs = maxLatencyMs;
     }
 
-    /**
-     * Returns the 95th percentile publishing latency.
-     *
-     * @return p95 latency in milliseconds
-     */
+    /** 95th percentile latency in milliseconds.
+     * @return value */
     public double getP95LatencyMs() {
         return p95LatencyMs;
     }
 
-    /**
-     * Sets the 95th percentile publishing latency.
-     *
-     * @param p95LatencyMs p95 latency in milliseconds
-     */
+    /** 95th percentile latency in milliseconds.
+     * @param p95LatencyMs value */
     public void setP95LatencyMs(double p95LatencyMs) {
         this.p95LatencyMs = p95LatencyMs;
     }
 
-    /**
-     * Returns the average processing throughput.
-     *
-     * @return messages per second since startup
-     */
+    /** Messages processed per second since startup.
+     * @return value */
     public double getThroughputPerSecond() {
         return throughputPerSecond;
     }
 
-    /**
-     * Sets the average processing throughput.
-     *
-     * @param throughputPerSecond messages per second since startup
-     */
+    /** Messages processed per second since startup.
+     * @param throughputPerSecond value */
     public void setThroughputPerSecond(double throughputPerSecond) {
         this.throughputPerSecond = throughputPerSecond;
     }
 
-    /**
-     * Returns message counts grouped by event type.
-     *
-     * @return mutable map of event type to count
-     */
+    /** Mutable map of event type to count.
+     * @return value */
     public Map<String, Long> getEventsByType() {
         return eventsByType;
     }
 
-    /**
-     * Sets message counts grouped by event type.
-     *
-     * @param eventsByType map of event type to count
-     */
+    /** Map of event type to count.
+     * @param eventsByType value */
     public void setEventsByType(Map<String, Long> eventsByType) {
         this.eventsByType = eventsByType;
     }
 
-    /**
-     * Returns message counts grouped by Kafka topic.
-     *
-     * @return mutable map of topic to count
-     */
+    /** Mutable map of topic to count.
+     * @return value */
     public Map<String, Long> getEventsByTopic() {
         return eventsByTopic;
     }
 
-    /**
-     * Sets message counts grouped by Kafka topic.
-     *
-     * @param eventsByTopic map of topic to count
-     */
+    /** Map of topic to count.
+     * @param eventsByTopic value */
     public void setEventsByTopic(Map<String, Long> eventsByTopic) {
         this.eventsByTopic = eventsByTopic;
     }
 
-    /**
-     * Returns message counts grouped by delivery status.
-     *
-     * @return mutable map of status to count
-     */
+    /** Mutable map of status to count.
+     * @return value */
     public Map<String, Long> getEventsByStatus() {
         return eventsByStatus;
     }
 
-    /**
-     * Sets message counts grouped by delivery status.
-     *
-     * @param eventsByStatus map of status to count
-     */
+    /** Map of status to count.
+     * @param eventsByStatus value */
     public void setEventsByStatus(Map<String, Long> eventsByStatus) {
         this.eventsByStatus = eventsByStatus;
     }
 
-    /**
-     * Returns the recent message history.
-     *
-     * @return mutable list of recent messages, newest first
-     */
+    /** Mutable list of recent messages, newest first.
+     * @return value */
     public List<MessageMetric> getRecentMessages() {
         return recentMessages;
     }
 
-    /**
-     * Sets the recent message history.
-     *
-     * @param recentMessages list of recent messages, newest first
-     */
+    /** List of recent messages, newest first.
+     * @param recentMessages value */
     public void setRecentMessages(List<MessageMetric> recentMessages) {
         this.recentMessages = recentMessages;
     }
 
-    /**
-     * Returns the uptime of the metrics service.
-     *
-     * @return uptime in seconds
-     */
+    /** Uptime in seconds.
+     * @return value */
     public long getUptimeSeconds() {
         return uptimeSeconds;
     }
 
-    /**
-     * Sets the uptime of the metrics service.
-     *
-     * @param uptimeSeconds uptime in seconds
-     */
+    /** Uptime in seconds.
+     * @param uptimeSeconds value */
     public void setUptimeSeconds(long uptimeSeconds) {
         this.uptimeSeconds = uptimeSeconds;
     }

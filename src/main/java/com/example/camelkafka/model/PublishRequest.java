@@ -103,9 +103,7 @@ public class PublishRequest {
             @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9._-]+$") String,
             @NotNull @Size(max = 256) String> metadata;
 
-    /**
-     * Optional idempotency key used to suppress duplicate client retries.
-     */
+    /** Optional idempotency key used to suppress duplicate client retries. */
     @Schema(description = "Optional idempotency key; retries with the same key are suppressed",
             example = "order-10023-attempt-1", maxLength = 128)
     @Size(max = 128)
@@ -113,9 +111,7 @@ public class PublishRequest {
             message = "idempotencyKey may contain letters, digits, dot, underscore, colon and hyphen only")
     private String idempotencyKey;
 
-    /**
-     * Creates an empty request for Jackson deserialization.
-     */
+    /** Creates an empty request for Jackson deserialization. */
     public PublishRequest() {
     }
 
@@ -134,128 +130,86 @@ public class PublishRequest {
         this.payload = payload;
     }
 
-    /**
-     * Returns the business event type.
-     *
-     * @return event type
-     */
+    /** Event type.
+     * @return value */
     public String getEventType() {
         return eventType;
     }
 
-    /**
-     * Sets the business event type.
-     *
-     * @param eventType event type
-     */
+    /** Event type.
+     * @param eventType value */
     public void setEventType(String eventType) {
         this.eventType = eventType;
     }
 
-    /**
-     * Returns the target Kafka topic.
-     *
-     * @return topic name, or {@code null} when the default should be used
-     */
+    /** Topic name, or {@code null} when the default should be used.
+     * @return value */
     public String getTopic() {
         return topic;
     }
 
-    /**
-     * Sets the target Kafka topic.
-     *
-     * @param topic topic name
-     */
+    /** Topic name.
+     * @param topic value */
     public void setTopic(String topic) {
         this.topic = topic;
     }
 
-    /**
-     * Returns the Kafka partition key.
-     *
-     * @return partition key, or {@code null}
-     */
+    /** Partition key, or {@code null}.
+     * @return value */
     public String getKey() {
         return key;
     }
 
-    /**
-     * Sets the Kafka partition key.
-     *
-     * @param key partition key
-     */
+    /** Partition key.
+     * @param key value */
     public void setKey(String key) {
         this.key = key;
     }
 
-    /**
-     * Returns the business payload.
-     *
-     * @return payload object
-     */
+    /** Payload object.
+     * @return value */
     public Object getPayload() {
         return payload;
     }
 
-    /**
-     * Sets the business payload.
-     *
-     * @param payload payload object
-     */
+    /** Payload object.
+     * @param payload value */
     public void setPayload(Object payload) {
         this.payload = payload;
     }
 
-    /**
-     * Returns the logical producer name.
-     *
-     * @return source name, or {@code null}
-     */
+    /** Source name, or {@code null}.
+     * @return value */
     public String getSource() {
         return source;
     }
 
-    /**
-     * Sets the logical producer name.
-     *
-     * @param source source name
-     */
+    /** Source name.
+     * @param source value */
     public void setSource(String source) {
         this.source = source;
     }
 
-    /**
-     * Returns the optional metadata.
-     *
-     * @return metadata map, or {@code null}
-     */
+    /** Metadata map, or {@code null}.
+     * @return value */
     public Map<String, String> getMetadata() {
         return metadata;
     }
 
-    /**
-     * Sets the optional metadata.
-     *
-     * @param metadata metadata map
-     */
+    /** Metadata map.
+     * @param metadata value */
     public void setMetadata(Map<String, String> metadata) {
         this.metadata = metadata;
     }
 
-    /**
-     * Returns the optional idempotency key.
-     *
-     * @return idempotency key, or {@code null}
-     */
+    /** Idempotency key, or {@code null}.
+     * @return value */
     public String getIdempotencyKey() {
         return idempotencyKey;
     }
 
-    /**
-     * Sets the optional idempotency key.
-     *
-     * @param idempotencyKey idempotency key
-     */
+    /** Idempotency key.
+     * @param idempotencyKey value */
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
     }
