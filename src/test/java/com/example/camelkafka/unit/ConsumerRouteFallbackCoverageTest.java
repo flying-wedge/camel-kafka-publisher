@@ -17,27 +17,17 @@
 
 package com.example.camelkafka.unit;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.example.camelkafka.api.EventHeaders;
-import com.example.camelkafka.config.KafkaConsumerProperties;
-import com.example.camelkafka.route.KafkaConsumerRoute;
-import org.apache.camel.CamelContext;
-import org.apache.camel.ProducerTemplate;
-import org.apache.camel.builder.AdviceWith;
+import com.example.camelkafka.support.ConsumerRouteTestSupport;
 import org.apache.camel.component.kafka.KafkaConstants;
-import org.apache.camel.impl.DefaultCamelContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,41 +36,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * log-only consumer route without connecting to a broker.
  */
 @DisplayName("Unit Tests - consumer route fallback logging branches")
-class ConsumerRouteFallbackCoverageTest {
-
-    private CamelContext context;
-    private ProducerTemplate template;
-    private ListAppender<ILoggingEvent> appender;
-    private Logger routeLogger;
+class ConsumerRouteFallbackCoverageTest extends ConsumerRouteTestSupport {
 
     @BeforeEach
-    void setUp() throws Exception {
-        context = new DefaultCamelContext();
-        Properties placeholders = new Properties();
-        placeholders.setProperty("app.kafka.consumer.topic", "events.consumer");
-        placeholders.setProperty("camel.component.kafka.brokers", "localhost:9092");
-        placeholders.setProperty("app.kafka.consumer.group-id", "consumer-coverage-group");
-        placeholders.setProperty("app.kafka.consumer.auto-offset-reset", "earliest");
-        context.getPropertiesComponent().setInitialProperties(placeholders);
-
-        KafkaConsumerProperties properties = new KafkaConsumerProperties();
-        properties.setTopic("fallback.topic");
-        context.addRoutes(new KafkaConsumerRoute(properties));
-        AdviceWith.adviceWith(context, KafkaConsumerRoute.ROUTE_ID_CONSUMER,
-                advice -> advice.replaceFromWith("direct:consumer-coverage"));
-        context.start();
-        template = context.createProducerTemplate();
-
-        routeLogger = (Logger) LoggerFactory.getLogger(KafkaConsumerRoute.class);
-        appender = new ListAppender<>();
-        appender.start();
-        routeLogger.addAppender(appender);
+    void setUpRoute() throws Exception {
+        startConsumerRoute("fallback.topic", "consumer-coverage-group", "direct:consumer-coverage");
     }
 
     @AfterEach
-    void tearDown() throws Exception {
-        routeLogger.detachAppender(appender);
-        context.stop();
+    void tearDownRoute() throws Exception {
+        stopConsumerRoute();
     }
 
     @Test

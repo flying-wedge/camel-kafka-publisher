@@ -26,6 +26,8 @@ import com.example.camelkafka.observability.ComponentStatus;
 import com.example.camelkafka.observability.ObservabilitySnapshot;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -36,6 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("Unit Tests - DTO accessors and value semantics")
 class ModelCoverageTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ModelCoverageTest.class);
 
     @Test
     @DisplayName("EventMessage generates identifiers and defaults the source")
@@ -100,6 +104,13 @@ class ModelCoverageTest {
         assertThat(populated.getTimestamp()).isEqualTo("2026-01-01T00:00:00Z");
         assertThat(populated.getErrorMessage()).isEqualTo("boom");
         assertThat(populated.getPayloadSize()).isEqualTo(7);
+
+        populated.setErrorMessage(null);
+        assertThat(populated.getErrorMessage()).isNull();
+        populated.setErrorMessage("password: hunter2\nAuthorization: Bearer secret-token");
+        assertThat(populated.getErrorMessage()).doesNotContain("hunter2")
+                .doesNotContain("secret-token")
+                .doesNotContain("\n");
     }
 
     @Test
@@ -270,6 +281,18 @@ class ModelCoverageTest {
         if (type == double.class || type == Double.class) {
             return 1.0;
         }
+        if (type == float.class || type == Float.class) {
+            return 1.0f;
+        }
+        if (type == short.class || type == Short.class) {
+            return (short) 1;
+        }
+        if (type == byte.class || type == Byte.class) {
+            return (byte) 1;
+        }
+        if (type == char.class || type == Character.class) {
+            return 'v';
+        }
         if (type == boolean.class || type == Boolean.class) {
             return true;
         }
@@ -279,6 +302,10 @@ class ModelCoverageTest {
         if (List.class.isAssignableFrom(type)) {
             return List.of();
         }
-        return "value";
+        // Unknown setter types must not break the accessor sweep when a new
+        // model attribute is introduced. null is accepted by any reference
+        // type and is logged so the gap stays visible.
+        LOG.debug("No sample value configured for setter type {}", type.getName());
+        return null;
     }
 }

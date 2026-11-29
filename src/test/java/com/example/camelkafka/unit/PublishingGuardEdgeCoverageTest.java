@@ -20,13 +20,13 @@ package com.example.camelkafka.unit;
 import com.example.camelkafka.config.PublishingProperties;
 import com.example.camelkafka.model.PublishErrorCode;
 import com.example.camelkafka.service.PublishingGuard;
+import com.example.camelkafka.support.MutableClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 /**
  * Covers the closed-circuit, no-op success, retry hint and probe completion
@@ -58,12 +58,15 @@ class PublishingGuardEdgeCoverageTest {
         PublishingProperties properties = new PublishingProperties();
         properties.setCircuitFailureThreshold(1);
         properties.setCircuitOpenMs(5_000L);
-        PublishingGuard guard = new PublishingGuard(properties);
+        MutableClock clock = new MutableClock();
+        PublishingGuard guard = new PublishingGuard(properties, clock);
 
         guard.recordFailure();
 
         assertThat(guard.isOpen()).isTrue();
-        assertThat(guard.retryAfterSeconds()).isBetween(4L, 5L);
+        assertThat(guard.retryAfterSeconds()).isEqualTo(5L);
+        clock.advance(Duration.ofSeconds(1L));
+        assertThat(guard.retryAfterSeconds()).isEqualTo(4L);
     }
 
     @Test
@@ -72,9 +75,12 @@ class PublishingGuardEdgeCoverageTest {
         PublishingProperties properties = new PublishingProperties();
         properties.setCircuitFailureThreshold(1);
         properties.setCircuitOpenMs(20L);
-        PublishingGuard guard = new PublishingGuard(properties);
+        MutableClock clock = new MutableClock();
+        PublishingGuard guard = new PublishingGuard(properties, clock);
         guard.recordFailure();
-        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+        // Advance the injected clock past the open window instead of sleeping.
+        clock.advance(Duration.ofMillis(21L));
+        assertThat(guard.isOpen()).isFalse();
 
         assertThat(guard.allowRequest()).isTrue();
         assertThat(guard.isProbeInFlight()).isTrue();
@@ -91,9 +97,11 @@ class PublishingGuardEdgeCoverageTest {
         PublishingProperties properties = new PublishingProperties();
         properties.setCircuitFailureThreshold(1);
         properties.setCircuitOpenMs(20L);
-        PublishingGuard guard = new PublishingGuard(properties);
+        MutableClock clock = new MutableClock();
+        PublishingGuard guard = new PublishingGuard(properties, clock);
         guard.recordFailure();
-        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+        clock.advance(Duration.ofMillis(21L));
+        assertThat(guard.isOpen()).isFalse();
 
         assertThat(guard.allowRequest()).isTrue();
         guard.completeProbe(true);
@@ -101,7 +109,7 @@ class PublishingGuardEdgeCoverageTest {
         assertThat(guard.isProbeInFlight()).isFalse();
 
         guard.recordFailure();
-        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+        clock.advance(Duration.ofMillis(21L));
         assertThat(guard.allowRequest()).isTrue();
         guard.completeProbe(false);
 

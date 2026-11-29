@@ -26,8 +26,7 @@ import com.example.camelkafka.model.DashboardMetrics;
 import com.example.camelkafka.observability.ObservabilityMetrics;
 import com.example.camelkafka.observability.ObservabilityService;
 import com.example.camelkafka.observability.ObservabilitySnapshot;
-import com.example.camelkafka.security.LoginAttemptService;
-import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.security.LoginThrottleFilter;
 import com.example.camelkafka.service.MessageMetricsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +34,8 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -49,7 +50,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AdminDashboardController.class,
         AdminMetricsRestController.class,
         ObservabilityRestController.class
-})
+}, excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
+        classes = LoginThrottleFilter.class))
 @Import(SecurityConfig.class)
 @Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 class AdminSecurityIntegrationTest {
@@ -66,15 +68,9 @@ class AdminSecurityIntegrationTest {
     @MockitoBean
     private ObservabilityService observabilityService;
 
+    /** Required by the correlation-id filter in the narrow WebMvc slice. */
     @MockitoBean
     private ObservabilityMetrics observabilityMetrics;
-
-    @MockitoBean
-    private LoginAttemptService loginAttemptService;
-
-    @MockitoBean
-    private SecurityAuditLogger securityAuditLogger;
-
 
     @BeforeEach
     void setUp() {

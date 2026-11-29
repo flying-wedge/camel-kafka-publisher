@@ -89,16 +89,43 @@ class ObservabilityMetricsTest {
     }
 
     @Test
-    @DisplayName("Covers every guard combination for method and URI")
-    void coversAllGuardCombinations() {
-        String[] methods = {null, "", " ", "\t", "GET", "1234567890123456", "12345678901234567"};
-        String[] uris = {null, "", " ", "/", "/ok",
-                "/" + "q".repeat(ObservabilityMetrics.MAX_URI_LENGTH + 1), "relative"};
-        for (String method : methods) {
-            for (String uri : uris) {
-                metrics.record(method, uri, 200, 1L);
-            }
-        }
-        assertThat(metrics.totalRequests()).isEqualTo((long) methods.length * uris.length);
+    @DisplayName("Bounds method and URI guards independently with per-status counts")
+    void boundsMethodsAndUrisIndependently() {
+        metrics.record(null, "/ok", 200, 1L);
+        metrics.record("", "/ok", 201, 1L);
+        metrics.record(" ", "/ok", 202, 1L);
+        metrics.record("\t", "/ok", 204, 1L);
+        metrics.record("GET", "/ok", 301, 1L);
+        metrics.record("1234567890123456", "/ok", 400, 1L);
+        metrics.record("12345678901234567", "/ok", 404, 1L);
+
+        metrics.record("GET", null, 401, 1L);
+        metrics.record("GET", "", 403, 1L);
+        metrics.record("GET", " ", 405, 1L);
+        metrics.record("GET", "/", 406, 1L);
+        metrics.record("GET", "relative", 409, 1L);
+        metrics.record("GET", "/" + "q".repeat(ObservabilityMetrics.MAX_URI_LENGTH + 1), 410, 1L);
+
+        assertThat(metrics.totalRequests()).isEqualTo(13L);
+        assertThat(metrics.requestsByStatus())
+                .containsEntry("200", 1L)
+                .containsEntry("201", 1L)
+                .containsEntry("202", 1L)
+                .containsEntry("204", 1L)
+                .containsEntry("301", 1L)
+                .containsEntry("400", 1L)
+                .containsEntry("404", 1L)
+                .containsEntry("401", 1L)
+                .containsEntry("403", 1L)
+                .containsEntry("405", 1L)
+                .containsEntry("406", 1L)
+                .containsEntry("409", 1L)
+                .containsEntry("410", 1L);
+        assertThat(registry.find(ObservabilityMetrics.REQUESTS_TOTAL).counters())
+                .extracting(counter -> counter.getId().getTag("method"))
+                .contains("UNKNOWN", "GET", "1234567890123456");
+        assertThat(registry.find(ObservabilityMetrics.REQUESTS_TOTAL).counters())
+                .extracting(counter -> counter.getId().getTag("uri"))
+                .contains("/ok", "/", ObservabilityMetrics.UNMATCHED_URI);
     }
 }

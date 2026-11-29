@@ -30,9 +30,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,14 +55,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "app.kafka.dead-letter-endpoint=mock:dlq-fail",
         "app.publishing.max-redeliveries=0",
         "app.dlq.max-retries=0",
-        "app.dlq.retry-delay-ms=0",
-        "app.dlq.fallback-directory=${java.io.tmpdir}/camel-dlq-fallback-test"
+        "app.dlq.retry-delay-ms=0"
 })
 @CamelSpringBootTest
 @DirtiesContext
 @Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
 @DisplayName("Integration Tests - DLQ fallback")
 class DlqFallbackRouteCamelTest {
+
+    /** One isolated directory per test class/JVM, created and cleaned by JUnit. */
+    @TempDir
+    static Path fallbackDirectory;
+
+    @DynamicPropertySource
+    static void dlqFallbackDirectory(DynamicPropertyRegistry registry) {
+        registry.add("app.dlq.fallback-directory", () -> fallbackDirectory.toString());
+    }
 
     @Autowired
     private CamelContext camelContext;
@@ -69,15 +80,6 @@ class DlqFallbackRouteCamelTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Path directory = Path.of(System.getProperty("java.io.tmpdir"), "camel-dlq-fallback-test");
-        if (Files.isDirectory(directory)) {
-            try (Stream<Path> files = Files.list(directory)) {
-                for (Path file : files.toList()) {
-                    Files.deleteIfExists(file);
-                }
-            }
-        }
-
         AdviceWith.adviceWith(camelContext, KafkaProducerRoute.ROUTE_ID_PUBLISH, advice ->
                 advice.weaveById(KafkaProducerRoute.ENDPOINT_ID_KAFKA_PRODUCER)
                         .replace().to("mock:kafka-output"));
@@ -106,9 +108,8 @@ class DlqFallbackRouteCamelTest {
         assertThrows(CamelExecutionException.class, () -> producerTemplate.sendBodyAndHeaders(
                 KafkaProducerRoute.DIRECT_PUBLISH_URI, Map.of("id", 42), headers));
 
-        Path directory = Path.of(System.getProperty("java.io.tmpdir"), "camel-dlq-fallback-test");
-        assertTrue(Files.isDirectory(directory), "fallback directory must exist");
-        try (Stream<Path> files = Files.list(directory)) {
+        assertTrue(Files.isDirectory(fallbackDirectory), "fallback directory must exist");
+        try (Stream<Path> files = Files.list(fallbackDirectory)) {
             assertTrue(files.anyMatch(path -> path.getFileName().toString().endsWith(".jsonl")),
                     "a fallback file must be written");
         }

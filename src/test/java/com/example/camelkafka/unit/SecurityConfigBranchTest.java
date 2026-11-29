@@ -36,12 +36,23 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.mock.web.MockFilterChain;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import jakarta.servlet.Filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -85,7 +96,12 @@ class SecurityConfigBranchTest {
         oidc.setAuthoritiesClaim("roles");
         oidc.setAuthorityPrefix("ROLE_");
         SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
-        JwtDecoder supplied = mock(JwtDecoder.class);
+        Jwt jwt = Jwt.withTokenValue("supplied-token")
+                .header("alg", "none")
+                .claim("sub", "alice")
+                .claim("roles", "USER")
+                .build();
+        JwtDecoder supplied = token -> jwt;
 
         try (AnnotationConfigWebApplicationContext context = httpContext()) {
             SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
@@ -93,8 +109,10 @@ class SecurityConfigBranchTest {
 
             assertThat(chain.getFilters()).anyMatch(BearerTokenAuthenticationFilter.class::isInstance);
             assertThat(chain.getFilters()).noneMatch(BasicAuthenticationFilter.class::isInstance);
-            JwtDecoder decoder = ReflectionTestUtils.invokeMethod(config, "jwtDecoder", provider(supplied));
-            assertThat(decoder).isSameAs(supplied);
+            // Exercise the supplied decoder through the public filter chain
+            // instead of reflecting on the private decoder factory.
+            assertThat(authoritiesFromBearerToken(chain, "supplied-token"))
+                    .contains("ROLE_USER");
         }
     }
 
@@ -111,6 +129,8 @@ class SecurityConfigBranchTest {
                     provider(null), provider(null), provider(null), provider(null), provider(null));
 
             assertThat(chain.getFilters()).anyMatch(BearerTokenAuthenticationFilter.class::isInstance);
+            // A real lazy decoder would resolve the JWKS endpoint over the
+            // network, so only its cached identity can be asserted here.
             JwtDecoder lazy = ReflectionTestUtils.invokeMethod(config, "jwtDecoder", provider(null));
             assertThat(lazy).isNotNull();
             JwtDecoder first = ReflectionTestUtils.invokeMethod(config, "resolvedJwtDecoder");
@@ -121,14 +141,28 @@ class SecurityConfigBranchTest {
 
     @Test
     @DisplayName("Falls back to default claim and prefix values in the JWT authority converter")
-    void jwtAuthorityConverterDefaults() {
+    void jwtAuthorityConverterDefaults() throws Exception {
         OidcProperties oidc = new OidcProperties();
+        oidc.setEnabled(true);
+        oidc.setJwkSetUri("http://127.0.0.1:1/jwks");
         oidc.setAuthoritiesClaim(" ");
         oidc.setAuthorityPrefix(null);
         SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
+        Jwt jwt = Jwt.withTokenValue("default-claims-token")
+                .header("alg", "none")
+                .claim("sub", "alice")
+                .claim("scope", "read")
+                .build();
 
-        Object converter = ReflectionTestUtils.invokeMethod(config, "jwtAuthenticationConverter");
-        assertThat(converter).isNotNull();
+        try (AnnotationConfigWebApplicationContext context = httpContext()) {
+            SecurityFilterChain chain = config.apiSecurityFilterChain(context.getBean(HttpSecurity.class),
+                    provider(null), provider(null), provider(null), provider(null), provider(token -> jwt));
+
+            // A blank claim and null prefix must still map "scope:read" to
+            // SCOPE_read on the public filter-chain path.
+            assertThat(authoritiesFromBearerToken(chain, "default-claims-token"))
+                    .contains("SCOPE_read");
+        }
     }
 
     @Test
@@ -192,6 +226,29 @@ class SecurityConfigBranchTest {
         boolean installed = chain.getFilters().stream().anyMatch(ApiAuthenticationThrottleFilter.class::isInstance);
         assertThat(installed).as("throttle present for %s/%s/%s", attemptsAvailable, resolverAvailable,
                 auditAvailable).isEqualTo(attemptsAvailable && resolverAvailable && auditAvailable);
+    }
+
+    /** Captures the authorities granted by a chain for a bearer token request. */
+    private static List<String> authoritiesFromBearerToken(SecurityFilterChain chain, String token)
+            throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/other");
+        request.setServletPath("/api/v1/other");
+        request.addHeader("Authorization", "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<Authentication> authenticated = new AtomicReference<>();
+        List<Filter> filters = new ArrayList<>(chain.getFilters());
+        filters.add((req, res, next) ->
+                authenticated.set(SecurityContextHolder.getContext().getAuthentication()));
+        try {
+            new MockFilterChain(new jakarta.servlet.http.HttpServlet() { },
+                    filters.toArray(new Filter[0])).doFilter(request, response);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        assertThat(authenticated.get()).as("authenticated request").isNotNull();
+        return authenticated.get().getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .toList();
     }
 
     private static org.springframework.security.web.header.HeaderWriterFilter findHeaderWriterFilter(

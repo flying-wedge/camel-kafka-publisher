@@ -27,6 +27,10 @@ import org.apache.camel.ProducerTemplate;
 import org.apache.camel.builder.AdviceWith;
 import org.apache.camel.component.kafka.KafkaConstants;
 import org.apache.camel.component.mock.MockEndpoint;
+import org.apache.camel.model.OutputDefinition;
+import org.apache.camel.model.ProcessorDefinition;
+import org.apache.camel.model.RouteDefinition;
+import org.apache.camel.model.ToDefinition;
 import org.apache.camel.test.spring.junit6.CamelSpringBootTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +41,7 @@ import org.springframework.test.annotation.DirtiesContext;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,19 +70,38 @@ class KafkaProducerRouteCamelTest {
     @Autowired
     private MessageMetricsService metricsService;
 
-    private static boolean routeAdvised;
-
     @BeforeEach
     void setUp() throws Exception {
         metricsService.resetMetrics();
 
-        // The context is reused across methods; advice can only be applied once.
-        if (!routeAdvised) {
-            AdviceWith.adviceWith(camelContext, "kafka-event-publisher-route", a -> {
-                a.weaveById("kafka-producer-endpoint").replace().to("mock:kafka-output");
+        // The Spring context is shared across methods, so a static "advised"
+        // flag would leak into a fresh context after a rerun. Inspect the
+        // route model instead: a new context always lacks the mock endpoint.
+        if (!isKafkaOutputAdvised()) {
+            AdviceWith.adviceWith(camelContext, KafkaProducerRoute.ROUTE_ID_PUBLISH, a -> {
+                a.weaveById(KafkaProducerRoute.ENDPOINT_ID_KAFKA_PRODUCER)
+                        .replace().to("mock:kafka-output");
             });
-            routeAdvised = true;
         }
+    }
+
+    private boolean isKafkaOutputAdvised() {
+        org.apache.camel.model.ModelCamelContext modelContext =
+                (org.apache.camel.model.ModelCamelContext) camelContext;
+        RouteDefinition route = modelContext.getRouteDefinition(KafkaProducerRoute.ROUTE_ID_PUBLISH);
+        return route != null && containsMockOutput(route.getOutputs());
+    }
+
+    private boolean containsMockOutput(List<ProcessorDefinition<?>> outputs) {
+        for (ProcessorDefinition<?> output : outputs) {
+            if (output instanceof ToDefinition to && "mock:kafka-output".equals(to.getUri())) {
+                return true;
+            }
+            if (output instanceof OutputDefinition<?> parent && containsMockOutput(parent.getOutputs())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
