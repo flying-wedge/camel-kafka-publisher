@@ -85,11 +85,16 @@ class DeploymentConfigurationTest {
         String namespace = read("deploy/kubernetes/namespace.yaml");
         String networkPolicy = read("deploy/kubernetes/networkpolicy.yaml");
 
+        String kustomization = read("deploy/kubernetes/kustomization.yaml");
         assertThat(deployment).contains("runAsUser: 999")
                 .contains("runAsGroup: 999")
                 .contains("terminationGracePeriodSeconds: 60")
                 .contains("sleep 10")
-                .contains("@sha256:");
+                .contains("image: camel-kafka-publisher:1.0.0")
+                .doesNotContain("sha256:0000000000000000");
+        // Production pins an immutable digest via kustomize's images transformer.
+        assertThat(kustomization).contains("kustomize edit set image")
+                .contains("sha256:");
         assertThat(namespace).contains("pod-security.kubernetes.io/enforce: restricted");
         assertThat(networkPolicy).contains("port: 9093").contains("port: 9094");
     }
