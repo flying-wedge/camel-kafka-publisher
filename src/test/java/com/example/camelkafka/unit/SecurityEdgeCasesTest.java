@@ -80,17 +80,23 @@ class SecurityEdgeCasesTest {
         LoginAttemptService attempts = new LoginAttemptService(properties, new SimpleMeterRegistry());
         LoginThrottleFilter filter = new LoginThrottleFilter(attempts, properties,
                 new SecurityAuditLogger(new SimpleMeterRegistry()));
-        boolean[] invoked = {false};
+        boolean[] getInvoked = {false};
+        boolean[] otherInvoked = {false};
 
         MockHttpServletRequest get = new MockHttpServletRequest("GET", "/login");
         get.setServletPath("/login");
-        filter.doFilter(get, new MockHttpServletResponse(), (request, response) -> invoked[0] = true);
+        MockHttpServletResponse getResponse = new MockHttpServletResponse();
+        filter.doFilter(get, getResponse, (request, response) -> getInvoked[0] = true);
 
         MockHttpServletRequest other = new MockHttpServletRequest("POST", "/api/v1/events/publish");
         other.setServletPath("/api/v1/events/publish");
-        filter.doFilter(other, new MockHttpServletResponse(), (request, response) -> invoked[0] = true);
+        MockHttpServletResponse otherResponse = new MockHttpServletResponse();
+        filter.doFilter(other, otherResponse, (request, response) -> otherInvoked[0] = true);
 
-        assertThat(invoked[0]).isTrue();
+        assertThat(getInvoked[0]).as("GET /login reaches the chain").isTrue();
+        assertThat(getResponse.getStatus()).isEqualTo(200);
+        assertThat(otherInvoked[0]).as("non-login POST reaches the chain").isTrue();
+        assertThat(otherResponse.getStatus()).isEqualTo(200);
     }
 
     @Test

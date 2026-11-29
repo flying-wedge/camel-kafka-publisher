@@ -20,13 +20,13 @@ package com.example.camelkafka.unit;
 import com.example.camelkafka.config.IdempotencyProperties;
 import com.example.camelkafka.service.IdempotencyStore;
 import com.example.camelkafka.service.InMemoryIdempotencyStore;
+import com.example.camelkafka.support.MutableClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 /**
  * Covers the rejection, eviction, expiry and release branches of the bounded
@@ -87,13 +87,12 @@ class IdempotencyStoreEdgeCoverageTest {
         IdempotencyProperties properties = new IdempotencyProperties();
         properties.setMaxEntries(1);
         properties.setTtlMs(50L);
-        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties);
+        MutableClock clock = new MutableClock();
+        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties, clock);
         store.claim("a");
         store.claim("b");
-        long evictedAt = System.currentTimeMillis();
-
-        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
-                .until(() -> System.currentTimeMillis() - evictedAt > 70L);
+        // Advance the injected clock past the TTL instead of polling the wall clock.
+        clock.advance(Duration.ofMillis(100L));
 
         assertThat(store.claim("a")).isEqualTo(IdempotencyStore.Claim.ACQUIRED);
     }

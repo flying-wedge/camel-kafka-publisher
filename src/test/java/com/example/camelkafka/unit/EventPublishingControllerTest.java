@@ -26,7 +26,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
@@ -50,16 +49,19 @@ class EventPublishingControllerTest {
     @Mock
     private EventPublisherService publisherService;
 
-    @Mock
     private PublishingProperties publishingProperties;
 
-    @InjectMocks
     private EventPublishingController controller;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
+        // PublishingProperties is a plain configuration POJO: use the real
+        // object instead of a mock so batch-limit behaviour is exercised.
+        publishingProperties = new PublishingProperties();
+        publishingProperties.setMaxBatchSize(100);
+        controller = new EventPublishingController(publisherService, publishingProperties);
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -96,7 +98,6 @@ class EventPublishingControllerTest {
 
     @Test
     void testPublishBatchSuccess() throws Exception {
-        when(publishingProperties.getMaxBatchSize()).thenReturn(100);
         List<PublishResponse> batchResponses = List.of(
                 PublishResponse.success("cid-1", "topicA", "TYPE_A", 10L),
                 PublishResponse.success("cid-2", "topicB", "TYPE_B", 12L)
@@ -119,7 +120,7 @@ class EventPublishingControllerTest {
 
     @Test
     void testPublishBatchRejectsOversizedRequest() throws Exception {
-        when(publishingProperties.getMaxBatchSize()).thenReturn(1);
+        publishingProperties.setMaxBatchSize(1);
         List<PublishRequest> requests = List.of(
                 new PublishRequest("TYPE_A", "topicA", "k1", "data1"),
                 new PublishRequest("TYPE_B", "topicB", "k2", "data2"));
@@ -144,7 +145,6 @@ class EventPublishingControllerTest {
 
     @Test
     void testPublishBatchEmptyReturnsEmptyList() throws Exception {
-        when(publishingProperties.getMaxBatchSize()).thenReturn(100);
         when(publisherService.publishBatch(any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/v1/events/publish/batch")

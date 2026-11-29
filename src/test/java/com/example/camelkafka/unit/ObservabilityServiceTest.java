@@ -229,6 +229,56 @@ class ObservabilityServiceTest {
     }
 
     @Test
+    @DisplayName("Reports Camel DOWN when the context is not started")
+    void reportsCamelDownWhenStopped() {
+        stubEnvironment();
+        stubKafka("localhost:9092");
+        stubMessageMetrics();
+        when(camelContext.getStatus()).thenReturn(org.apache.camel.ServiceStatus.Stopped);
+        when(camelContext.getRoutes()).thenReturn(List.of());
+
+        ObservabilitySnapshot snapshot = observabilityService.snapshot();
+
+        assertThat(snapshot.getCamelStatus()).isEqualTo("Stopped");
+        assertThat(snapshot.getComponents())
+                .filteredOn(component -> "camel".equals(component.getName()))
+                .extracting(ComponentStatus::getStatus)
+                .containsExactly("DOWN");
+    }
+
+    @Test
+    @DisplayName("Falls back to documented metadata when properties are absent")
+    void usesDefaultMetadataValues() {
+        org.springframework.mock.env.MockEnvironment emptyEnvironment =
+                new org.springframework.mock.env.MockEnvironment();
+        ObservabilityService service = new ObservabilityService(emptyEnvironment, camelContext,
+                kafkaCamelConfig, messageMetricsService, observabilityMetrics);
+        stubKafka("localhost:9092");
+        stubMessageMetrics();
+        stubCamelStarted();
+
+        ObservabilitySnapshot snapshot = service.snapshot();
+
+        assertThat(snapshot.getApplication()).isEqualTo(ObservabilityService.DEFAULT_APPLICATION);
+        assertThat(snapshot.getVersion()).isEqualTo(ObservabilityService.DEFAULT_VERSION);
+        assertThat(snapshot.getEnvironment()).isEqualTo(ObservabilityService.DEFAULT_ENVIRONMENT);
+    }
+
+    @Test
+    @DisplayName("Rebuilds the snapshot when the cache window has already elapsed")
+    void rebuildsSnapshotAfterCacheExpiry() {
+        stubFullSnapshot();
+        // Negative windows cannot hold a timestamp: the cache-miss branch is
+        // exercised without sleeping on the wall clock.
+        ReflectionTestUtils.setField(observabilityService, "snapshotCacheMs", -1L);
+
+        ObservabilitySnapshot first = observabilityService.snapshot();
+        ObservabilitySnapshot second = observabilityService.snapshot();
+
+        assertThat(second).isNotSameAs(first);
+    }
+
+    @Test
     @DisplayName("Reports JVM DEGRADED when no heap maximum is available")
     void reportsJvmDegradedWithoutHeapMaximum() {
         ObservabilitySnapshot snapshot = new ObservabilitySnapshot();

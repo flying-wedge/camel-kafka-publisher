@@ -29,6 +29,7 @@ import com.example.camelkafka.service.EventPublisherService;
 import com.example.camelkafka.service.InMemoryIdempotencyStore;
 import com.example.camelkafka.service.PublishBulkhead;
 import com.example.camelkafka.service.PublishingGuard;
+import com.example.camelkafka.support.MutableClock;
 import org.apache.camel.CamelExecutionException;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.component.kafka.KafkaConstants;
@@ -46,7 +47,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -70,13 +70,15 @@ class EventPublisherServiceTest {
     private PublishingProperties publishingProperties;
     private PublishingGuard guard;
     private InMemoryIdempotencyStore idempotencyStore;
+    private MutableClock clock;
 
     @BeforeEach
     void setUp() {
         MDC.clear();
+        clock = new MutableClock();
         publishingProperties = new PublishingProperties();
-        guard = new PublishingGuard(publishingProperties);
-        idempotencyStore = new InMemoryIdempotencyStore(new IdempotencyProperties());
+        guard = new PublishingGuard(publishingProperties, clock);
+        idempotencyStore = new InMemoryIdempotencyStore(new IdempotencyProperties(), clock);
         publisherService = newService(publishingProperties);
     }
 
@@ -299,21 +301,19 @@ class EventPublisherServiceTest {
     @Test
     @DisplayName("Stops a batch once its wall-clock budget is exhausted")
     void capsBatchDuration() {
-        long batchStart = System.currentTimeMillis();
-        publishingProperties.setMaxBatchDurationMs(1L);
-        org.mockito.Mockito.doAnswer(invocation -> {
-            // Wait for the configured budget to expire without a tight sleep.
-            await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
-                    .until(() -> System.currentTimeMillis() - batchStart > 1L);
-            return null;
-        }).when(producerTemplate).sendBodyAndHeaders(anyString(), any(), anyMap());
+        // A negative budget is already expired at the first check, so the
+        // timeout path is exercised deterministically without sleeping or
+        // polling the wall clock (the batch budget has no Clock overload).
+        publishingProperties.setMaxBatchDurationMs(-1L);
 
         List<PublishResponse> responses = publisherService.publishBatch(List.of(
                 new PublishRequest("A", "events.a", null, "one"),
                 new PublishRequest("B", "events.b", null, "two")));
 
         assertThat(responses).hasSize(2);
-        assertThat(responses.get(1).getErrorCode()).isEqualTo(PublishErrorCode.BATCH_TIMEOUT.getCode());
+        assertThat(responses).allSatisfy(response -> assertThat(response.getErrorCode())
+                .isEqualTo(PublishErrorCode.BATCH_TIMEOUT.getCode()));
+        verify(producerTemplate, never()).sendBodyAndHeaders(anyString(), any(), anyMap());
     }
 
     @Test
@@ -343,13 +343,13 @@ class EventPublisherServiceTest {
 
         idempotencyStore.claim("wedge-duplicate");
         idempotencyStore.complete("wedge-duplicate");
-        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+        // Advance the injected clock past the open window instead of polling.
+        clock.advance(Duration.ofMillis(51L));
 
         PublishRequest duplicate = new PublishRequest("ORDER", "events.orders", null, "body");
         duplicate.setIdempotencyKey("wedge-duplicate");
         assertThat(publisherService.publishEvent(duplicate).getDuplicate()).isTrue();
-
-        await().atMost(Duration.ofSeconds(2)).until(guard::allowRequest);
+        assertThat(guard.allowRequest()).isTrue();
     }
 
     @Test
@@ -365,14 +365,13 @@ class EventPublisherServiceTest {
         assertThat(guard.isOpen()).isTrue();
 
         idempotencyStore.claim("wedge-in-progress");
-        await().atMost(Duration.ofSeconds(2)).until(() -> !guard.isOpen());
+        clock.advance(Duration.ofMillis(51L));
 
         PublishRequest inProgress = new PublishRequest("ORDER", "events.orders", null, "body");
         inProgress.setIdempotencyKey("wedge-in-progress");
         assertThat(publisherService.publishEvent(inProgress).getErrorCode())
                 .isEqualTo(PublishErrorCode.IDEMPOTENCY_IN_PROGRESS.getCode());
-
-        await().atMost(Duration.ofSeconds(2)).until(guard::allowRequest);
+        assertThat(guard.allowRequest()).isTrue();
     }
 
     @Test

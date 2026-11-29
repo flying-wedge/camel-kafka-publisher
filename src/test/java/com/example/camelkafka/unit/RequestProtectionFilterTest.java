@@ -19,6 +19,7 @@ package com.example.camelkafka.unit;
 
 import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.observability.RequestProtectionFilter;
+import com.example.camelkafka.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,11 +38,15 @@ class RequestProtectionFilterTest {
 
     private SecurityHardeningProperties properties;
     private RequestProtectionFilter filter;
+    private MutableClock clock;
 
     @BeforeEach
     void setUp() {
         properties = new SecurityHardeningProperties();
-        filter = new RequestProtectionFilter(properties);
+        clock = new MutableClock();
+        // A fixed clock keeps every rate-limit window identical, so a minute
+        // boundary can never reset a counter mid-test.
+        filter = new RequestProtectionFilter(properties, clock);
     }
 
     @Test
@@ -67,6 +72,7 @@ class RequestProtectionFilterTest {
         assertThat(execute(request).getStatus()).isEqualTo(200);
         assertThat(execute(request).getStatus()).isEqualTo(200);
         MockHttpServletResponse limited = execute(request);
+
         assertThat(limited.getStatus()).isEqualTo(429);
         assertThat(limited.getHeader("Retry-After")).isEqualTo("60");
         assertThat(limited.getHeader(RequestProtectionFilter.RATE_LIMIT_REMAINING_HEADER)).isEqualTo("0");
@@ -98,7 +104,7 @@ class RequestProtectionFilterTest {
     void usesTrustedForwardedAddress() throws Exception {
         properties.setMaxRequestsPerMinute(1);
         properties.setTrustedProxyRanges(java.util.List.of("10.0.0.0/8"));
-        filter = new RequestProtectionFilter(properties);
+        filter = new RequestProtectionFilter(properties, new MutableClock());
         MockHttpServletRequest first = request("/api/v1/events/publish");
         first.setRemoteAddr("10.0.0.1");
         first.addHeader("X-Forwarded-For", "198.51.100.1, 10.0.0.2");
@@ -234,7 +240,7 @@ class RequestProtectionFilterTest {
     }
 
     private Object existingWindow() throws Exception {
-        return window(System.currentTimeMillis() / 60_000L);
+        return window(clock.millis() / 60_000L);
     }
 
     @Test
@@ -242,7 +248,7 @@ class RequestProtectionFilterTest {
     void ignoresForwardedHeaderFromUntrustedPeer() throws Exception {
         properties.setMaxRequestsPerMinute(1);
         properties.setTrustedProxyRanges(java.util.List.of("10.0.0.0/8"));
-        filter = new RequestProtectionFilter(properties);
+        filter = new RequestProtectionFilter(properties, new MutableClock());
         MockHttpServletRequest first = request("/api/v1/events/publish");
         first.setRemoteAddr("192.0.2.1");
         first.addHeader("X-Forwarded-For", "198.51.100.1");

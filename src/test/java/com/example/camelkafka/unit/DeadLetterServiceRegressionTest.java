@@ -17,18 +17,11 @@
 
 package com.example.camelkafka.unit;
 
-import com.example.camelkafka.config.DeadLetterProperties;
-import com.example.camelkafka.route.KafkaProducerRoute;
 import com.example.camelkafka.service.DeadLetterService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import org.apache.camel.Exchange;
-import org.apache.camel.ProducerTemplate;
-import org.apache.camel.component.kafka.KafkaConstants;
-import org.apache.camel.support.DefaultExchange;
-import org.junit.jupiter.api.BeforeEach;
+import com.example.camelkafka.support.DeadLetterServiceTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -50,29 +43,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
 
 /**
  * Regression coverage for durable dead-letter fallback under malformed input,
  * concurrent access, retention pressure and sensitive payloads.
  */
 @DisplayName("Unit Tests - DeadLetterService durability regressions")
-class DeadLetterServiceRegressionTest {
-
-    @TempDir
-    private Path tempDir;
-
-    private DeadLetterProperties properties;
-    private ProducerTemplate producerTemplate;
-    private DeadLetterService service;
-
-    @BeforeEach
-    void setUp() {
-        properties = new DeadLetterProperties();
-        properties.setFallbackDirectory(tempDir.toString());
-        producerTemplate = mock(ProducerTemplate.class);
-        service = new DeadLetterService(properties, producerTemplate, new SimpleMeterRegistry());
-    }
+class DeadLetterServiceRegressionTest extends DeadLetterServiceTestSupport {
 
     @Test
     @DisplayName("Malformed lines do not break listing or replay of valid entries")
@@ -153,18 +130,4 @@ class DeadLetterServiceRegressionTest {
         assertThat(service.list(10).get(0).getBody()).doesNotContain("hunter2");
     }
 
-    private Path firstFallbackFile() throws Exception {
-        try (Stream<Path> files = Files.list(tempDir)) {
-            return files.findFirst().orElseThrow();
-        }
-    }
-
-    private Exchange exchange(String correlationId, String topic, String eventType, String body) {
-        Exchange exchange = new DefaultExchange(new org.apache.camel.impl.DefaultCamelContext());
-        exchange.getIn().setHeader(KafkaProducerRoute.HEADER_CORRELATION_ID, correlationId);
-        exchange.getIn().setHeader(KafkaConstants.TOPIC, topic);
-        exchange.getIn().setHeader(KafkaProducerRoute.HEADER_EVENT_TYPE, eventType);
-        exchange.getIn().setBody(body);
-        return exchange;
-    }
 }

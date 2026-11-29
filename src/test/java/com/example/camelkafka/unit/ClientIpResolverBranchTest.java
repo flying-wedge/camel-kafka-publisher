@@ -18,6 +18,7 @@
 package com.example.camelkafka.unit;
 
 import com.example.camelkafka.security.ClientIpResolver;
+import com.example.camelkafka.support.ClientIpResolverTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -26,12 +27,12 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("Unit Tests - ClientIpResolver literal parsing and CIDR edges")
-class ClientIpResolverBranchTest {
+class ClientIpResolverBranchTest extends ClientIpResolverTestSupport {
 
     @Test
     @DisplayName("Rejects malformed IPv4 literals without consulting DNS")
     void rejectsMalformedIpv4Literals() {
-        ClientIpResolver resolver = new ClientIpResolver(List.of("10.0.0.0/8"));
+        ClientIpResolver resolver = ipv4Resolver();
 
         for (String invalid : List.of("1.2.3", "1.2.3.4.5", "1..2.3", "1.2.3.4444",
                 "a.2.3.4", "256.1.1.1", "localhost")) {
@@ -43,7 +44,7 @@ class ClientIpResolverBranchTest {
     @Test
     @DisplayName("Rejects malformed IPv6 literals, zone identifiers and repeated compression")
     void rejectsMalformedIpv6Literals() {
-        ClientIpResolver resolver = new ClientIpResolver(List.of("2001:db8::/32"));
+        ClientIpResolver resolver = ipv6Resolver();
 
         for (String invalid : List.of("1::2::3", "1:2:3:4:5:6:7:8::", "1:2:3:4:5:6:7:8:9",
                 "1:2::3:", "gggg::1", "fe80::1%eth0", "2001:db8:::1")) {
@@ -54,12 +55,12 @@ class ClientIpResolverBranchTest {
     @Test
     @DisplayName("Accepts full, compressed, uppercase and lowercase IPv6 forms")
     void acceptsIpv6LiteralForms() {
-        ClientIpResolver lower = new ClientIpResolver(List.of("2001:db8::/32"));
+        ClientIpResolver lower = ipv6Resolver();
         assertThat(lower.isTrusted("2001:0db8:0000:0000:0000:0000:0000:0001")).isTrue();
         assertThat(lower.isTrusted("2001:db8:1::5")).isTrue();
         assertThat(lower.isTrusted("2001:DB8:1::5")).isTrue();
 
-        ClientIpResolver upper = new ClientIpResolver(List.of("2001:DB8::/32"));
+        ClientIpResolver upper = resolver("2001:DB8::/32");
         assertThat(upper.isTrusted("2001:db8::1")).isTrue();
         assertThat(upper.resolve("2001:DB8::1", "198.51.100.7")).isEqualTo("198.51.100.7");
     }
@@ -67,7 +68,7 @@ class ClientIpResolverBranchTest {
     @Test
     @DisplayName("Handles IPv4-embedded IPv6 addresses and the matching CIDR boundary")
     void handlesIpv4EmbeddedIpv6() {
-        ClientIpResolver resolver = new ClientIpResolver(List.of("::ffff:0:0/96"));
+        ClientIpResolver resolver = resolver("::ffff:0:0/96");
         assertThat(resolver.isTrusted("::ffff:192.0.2.1")).isTrue();
         assertThat(resolver.isTrusted("::ffff:999.1.1.1")).isFalse();
         assertThat(resolver.isTrusted("::ffff:1.2.3")).isFalse();
@@ -79,15 +80,15 @@ class ClientIpResolverBranchTest {
     @Test
     @DisplayName("Honours zero-width and host-width prefixes but rejects mixed address families")
     void honoursCidrBoundaries() {
-        ClientIpResolver any = new ClientIpResolver(List.of("0.0.0.0/0"));
+        ClientIpResolver any = resolver("0.0.0.0/0");
         assertThat(any.isTrusted("198.51.100.7")).isTrue();
         assertThat(any.isTrusted("2001:db8::1")).isFalse();
 
-        ClientIpResolver host = new ClientIpResolver(List.of("192.0.2.7/32"));
+        ClientIpResolver host = resolver("192.0.2.7/32");
         assertThat(host.isTrusted("192.0.2.7")).isTrue();
         assertThat(host.isTrusted("192.0.2.8")).isFalse();
 
-        ClientIpResolver partial = new ClientIpResolver(List.of("192.0.2.0/25"));
+        ClientIpResolver partial = resolver("192.0.2.0/25");
         assertThat(partial.isTrusted("192.0.2.127")).isTrue();
         assertThat(partial.isTrusted("192.0.2.128")).isFalse();
     }
@@ -95,7 +96,7 @@ class ClientIpResolverBranchTest {
     @Test
     @DisplayName("Rejects blank hops and malformed bracketed addresses in the forwarding chain")
     void rejectsMalformedForwardingChains() {
-        ClientIpResolver resolver = new ClientIpResolver(List.of("10.0.0.0/8"));
+        ClientIpResolver resolver = ipv4Resolver();
 
         assertThat(resolver.resolve("10.0.0.5", "10.0.0.2, , 198.51.100.7")).isEqualTo("10.0.0.5");
         assertThat(resolver.resolve("10.0.0.5", "[2001:db8::1")).isEqualTo("10.0.0.5");

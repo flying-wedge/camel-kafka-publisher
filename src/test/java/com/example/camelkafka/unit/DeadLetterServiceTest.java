@@ -17,21 +17,13 @@
 
 package com.example.camelkafka.unit;
 
-import com.example.camelkafka.config.DeadLetterProperties;
 import com.example.camelkafka.route.KafkaProducerRoute;
 import com.example.camelkafka.service.DeadLetterService;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import com.example.camelkafka.support.DeadLetterServiceTestSupport;
 import org.apache.camel.Exchange;
-import org.apache.camel.ProducerTemplate;
-import org.apache.camel.component.kafka.KafkaConstants;
-import org.apache.camel.support.DefaultExchange;
 import org.slf4j.MDC;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,26 +31,10 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 @DisplayName("Unit Tests - DeadLetterService fallback")
-class DeadLetterServiceTest {
-
-    @TempDir
-    private Path tempDir;
-
-    private DeadLetterProperties properties;
-    private ProducerTemplate producerTemplate;
-    private DeadLetterService service;
-
-    @BeforeEach
-    void setUp() {
-        properties = new DeadLetterProperties();
-        properties.setFallbackDirectory(tempDir.toString());
-        producerTemplate = mock(ProducerTemplate.class);
-        service = new DeadLetterService(properties, producerTemplate, new SimpleMeterRegistry());
-    }
+class DeadLetterServiceTest extends DeadLetterServiceTestSupport {
 
     @Test
     @DisplayName("Persists a failed exchange and exposes it for inspection")
@@ -222,12 +198,4 @@ class DeadLetterServiceTest {
         });
     }
 
-    private Exchange exchange(String correlationId, String topic, String eventType, String body) {
-        Exchange exchange = new DefaultExchange(new org.apache.camel.impl.DefaultCamelContext());
-        exchange.getIn().setHeader(KafkaProducerRoute.HEADER_CORRELATION_ID, correlationId);
-        exchange.getIn().setHeader(KafkaConstants.TOPIC, topic);
-        exchange.getIn().setHeader(KafkaProducerRoute.HEADER_EVENT_TYPE, eventType);
-        exchange.getIn().setBody(body);
-        return exchange;
-    }
 }

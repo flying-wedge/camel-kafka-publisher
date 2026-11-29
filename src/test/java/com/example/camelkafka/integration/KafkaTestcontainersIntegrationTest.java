@@ -43,8 +43,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Verifies the real Kafka producer path against a Testcontainers broker.
@@ -99,22 +101,25 @@ class KafkaTestcontainersIntegrationTest {
 
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProperties)) {
             consumer.subscribe(List.of(topic));
-            String received = null;
-            String receivedKey = null;
-            long deadline = System.currentTimeMillis() + 15_000L;
-            while (System.currentTimeMillis() < deadline && received == null) {
-                ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
-                for (ConsumerRecord<String, String> record : records) {
-                    if (record.value() != null && record.value().contains(marker)) {
-                        received = record.value();
-                        receivedKey = record.key();
-                        break;
-                    }
-                }
-            }
-            assertThat(received).as("event with the testcontainers marker").isNotNull()
-                    .contains(marker).contains("testcontainers");
-            assertThat(receivedKey).isEqualTo("tc-key");
+            AtomicReference<ConsumerRecord<String, String>> received = new AtomicReference<>();
+            await().alias("consuming the testcontainers event from topic " + topic)
+                    .atMost(Duration.ofSeconds(30))
+                    .pollInterval(Duration.ofMillis(500))
+                    .untilAsserted(() -> {
+                        ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
+                        for (ConsumerRecord<String, String> record : records) {
+                            if (record.value() != null && record.value().contains(marker)) {
+                                received.set(record);
+                                break;
+                            }
+                        }
+                        assertThat(received.get())
+                                .as("event with marker %s in topic %s", marker, topic)
+                                .isNotNull();
+                    });
+
+            assertThat(received.get().value()).contains(marker).contains("testcontainers");
+            assertThat(received.get().key()).isEqualTo("tc-key");
         }
     }
 }

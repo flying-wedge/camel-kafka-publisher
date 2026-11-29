@@ -26,6 +26,7 @@ import com.example.camelkafka.model.PublishResponse;
 import com.example.camelkafka.observability.ObservabilityService;
 import com.example.camelkafka.observability.ObservabilitySnapshot;
 import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.service.AdminOperationsFacade;
 import com.example.camelkafka.service.DeadLetterService;
 import com.example.camelkafka.service.EventPublisherService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -140,6 +141,40 @@ class AdminBrowserAndDlqControllerTest {
         } finally {
             org.slf4j.MDC.clear();
         }
+    }
+
+    @Test
+    @DisplayName("Normalizes non-positive and oversized DLQ limits through the controllers")
+    void normalizesDlqLimits() {
+        AdminBrowserApiController browser = browserController();
+        AdminDlqRestController machine = new AdminDlqRestController(deadLetterService, audit);
+        int capped = AdminOperationsFacade.MAX_DLQ_LIMIT;
+
+        browser.listDeadLetters(0);
+        browser.listDeadLetters(capped + 500);
+        machine.list(0);
+        machine.list(capped + 500);
+        browser.replayDeadLetters(0, null);
+        machine.replay(capped + 500, null);
+
+        org.mockito.Mockito.verify(deadLetterService, org.mockito.Mockito.times(2))
+                .list(AdminBrowserApiController.DEFAULT_DLQ_LIMIT);
+        org.mockito.Mockito.verify(deadLetterService, org.mockito.Mockito.times(2)).list(capped);
+        org.mockito.Mockito.verify(deadLetterService)
+                .replay(AdminBrowserApiController.DEFAULT_DLQ_LIMIT);
+        org.mockito.Mockito.verify(deadLetterService).replay(capped);
+    }
+
+    @Test
+    @DisplayName("Bounds supplied limits directly, including a non-positive default")
+    void boundsNormalizeLimitBranches() {
+        assertThat(AdminOperationsFacade.normalizeLimit(0, 100)).isEqualTo(100);
+        assertThat(AdminOperationsFacade.normalizeLimit(-5, 100)).isEqualTo(100);
+        assertThat(AdminOperationsFacade.normalizeLimit(7, 100)).isEqualTo(7);
+        assertThat(AdminOperationsFacade.normalizeLimit(0, 0)).isEqualTo(1);
+        assertThat(AdminOperationsFacade.normalizeLimit(-1, -10)).isEqualTo(1);
+        assertThat(AdminOperationsFacade.normalizeLimit(AdminOperationsFacade.MAX_DLQ_LIMIT + 1, 100))
+                .isEqualTo(AdminOperationsFacade.MAX_DLQ_LIMIT);
     }
 
     private AdminBrowserApiController browserController() {

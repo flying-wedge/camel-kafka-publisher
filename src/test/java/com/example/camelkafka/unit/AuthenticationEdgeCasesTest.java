@@ -23,6 +23,7 @@ import com.example.camelkafka.security.ClientIpResolver;
 import com.example.camelkafka.security.LoginAttemptService;
 import com.example.camelkafka.security.LoginThrottleFilter;
 import com.example.camelkafka.security.SecurityAuditLogger;
+import com.example.camelkafka.support.MutableClock;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,11 +37,9 @@ import org.springframework.security.authentication.event.AuthenticationSuccessEv
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.WebAuthenticationDetails;
 
-import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 @DisplayName("Unit Tests - authentication audit and resolver branches")
 class AuthenticationEdgeCasesTest {
@@ -52,7 +51,7 @@ class AuthenticationEdgeCasesTest {
     void setUp() {
         SecurityHardeningProperties properties = new SecurityHardeningProperties();
         properties.setLoginMaxAttempts(2);
-        attempts = new LoginAttemptService(properties, new SimpleMeterRegistry());
+        attempts = new LoginAttemptService(properties, new SimpleMeterRegistry(), new MutableClock());
         listener = new AuthenticationEventListener(attempts,
                 new SecurityAuditLogger(new SimpleMeterRegistry()));
     }
@@ -145,11 +144,12 @@ class AuthenticationEdgeCasesTest {
         SecurityHardeningProperties properties = new SecurityHardeningProperties();
         properties.setLoginMaxAttempts(2);
         properties.setLoginAttemptWindowMs(50L);
-        LoginAttemptService shortWindow = new LoginAttemptService(properties, new SimpleMeterRegistry());
-        long firstAttemptAt = System.currentTimeMillis();
+        MutableClock clock = new MutableClock();
+        LoginAttemptService shortWindow =
+                new LoginAttemptService(properties, new SimpleMeterRegistry(), clock);
         shortWindow.recordFailure("admin", "192.0.2.1");
-        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
-                .until(() -> System.currentTimeMillis() - firstAttemptAt > 100L);
+        // Advance past the counting window instead of polling the wall clock.
+        clock.advance(java.time.Duration.ofMillis(100L));
         shortWindow.recordFailure("admin", "192.0.2.1");
 
         assertThat(shortWindow.isLocked("admin", "192.0.2.1")).isFalse();

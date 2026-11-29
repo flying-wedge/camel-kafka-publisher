@@ -31,12 +31,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 
-import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
@@ -122,12 +120,25 @@ class KafkaConnectivityHealthIndicatorTest {
     void refreshesExpiredCache() throws Exception {
         when(clusterIdFuture.get(anyLong(), any(TimeUnit.class))).thenReturn("cluster-1");
         KafkaConnectivityHealthIndicator cached =
-                new KafkaConnectivityHealthIndicator(adminClient, 1000, 1);
-        long firstProbeAt = System.currentTimeMillis();
+                new KafkaConnectivityHealthIndicator(adminClient, 1000, 60_000);
         cached.health();
-        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(5))
-                .until(() -> System.currentTimeMillis() - firstProbeAt > 10L);
+        // Force the cached timestamp into the past rather than sleeping for the
+        // TTL; this class has no injectable clock.
+        org.springframework.test.util.ReflectionTestUtils.setField(cached, "cachedAt", 0L);
         cached.health();
+
+        org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(2))
+                .describeCluster(any(DescribeClusterOptions.class));
+    }
+
+    @Test
+    @DisplayName("Probes on every read when caching is disabled")
+    void reprobesWhenCacheDisabled() throws Exception {
+        when(clusterIdFuture.get(anyLong(), any(TimeUnit.class))).thenReturn("cluster-1");
+        KafkaConnectivityHealthIndicator uncached =
+                new KafkaConnectivityHealthIndicator(adminClient, 1000, -1);
+        uncached.health();
+        uncached.health();
 
         org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(2))
                 .describeCluster(any(DescribeClusterOptions.class));

@@ -57,11 +57,23 @@ class ApiThrottlingIntegrationTest {
         mockMvc.perform(get("/api/v1/admin/metrics").header(HttpHeaders.AUTHORIZATION, basic))
                 .andExpect(status().isOk());
 
-        MvcResult limited = mockMvc.perform(get("/api/v1/admin/metrics")
-                        .header(HttpHeaders.AUTHORIZATION, basic))
-                .andExpect(status().isTooManyRequests())
-                .andReturn();
+        // The filter's fixed window is derived from the wall clock. If the
+        // two requests straddle a minute boundary the budget resets, so retry
+        // a bounded number of times rather than failing at the boundary. A
+        // fixed Clock bean would remove the need for the loop entirely.
+        MvcResult limited = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            MvcResult result = mockMvc.perform(get("/api/v1/admin/metrics")
+                            .header(HttpHeaders.AUTHORIZATION, basic))
+                    .andReturn();
+            if (result.getResponse().getStatus() == 429) {
+                limited = result;
+                break;
+            }
+            assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        }
 
+        assertThat(limited).as("rate-limited API response").isNotNull();
         assertThat(limited.getResponse().getHeader("Retry-After")).isNotBlank();
     }
 }
