@@ -39,7 +39,7 @@
         <spotbugs.plugin.version>4.10.5.0</spotbugs.plugin.version>
         <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
         <!-- Pinned: exec:java is used to drive the Playwright CLI in CI. -->
-        <exec.plugin.version>3.7.0</exec.plugin.version>
+        <exec.plugin.version>3.8.0</exec.plugin.version>
         <!-- Surefire uses late @{argLine} evaluation; define an empty default so
              the browser job (-Djacoco.skip=true, no prepare-agent) still starts. -->
         <argLine/>
