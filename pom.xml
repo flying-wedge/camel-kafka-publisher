@@ -24,7 +24,7 @@
         <surefire.version>3.6.1</surefire.version>
         <dependency-check.version>13.0.0</dependency-check.version>
         <jackson2.version>2.21</jackson2.version>
-        <jackson2-databind.version>2.21.8</jackson2-databind.version>
+        <jackson2-databind.version>2.23.0</jackson2-databind.version>
         <swagger-annotations.version>3.0.0</swagger-annotations.version>
         <skipDockerTests>false</skipDockerTests>
         <excludedGroups>browser</excludedGroups>
