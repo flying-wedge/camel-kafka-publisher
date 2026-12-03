@@ -2,7 +2,11 @@ name: Verification Pipeline
 
 on:
   push:
-    branches: ["**"]
+    # Feature branches are validated through pull_request events. Running both
+    # events for the same commit creates two "CI success" checks, and the
+    # concurrency cancellation can leave a failed cancelled run attached to
+    # the pull request.
+    branches: ["master"]
   pull_request:
   # Discover CVEs published after the last commit.
   schedule:
@@ -13,9 +17,9 @@ permissions:
   contents: read
 
 concurrency:
-  # A push and a PR for the same branch share a group, so the duplicate run is
-  # cancelled. The protected default branch is never cancelled.
-  group: verify-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # Keep event types in separate groups so a manual dispatch cannot cancel a
+  # pull-request verification for the same branch.
+  group: verify-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 # Gate thresholds, kept consistent here and in README.md:
@@ -140,9 +144,22 @@ jobs:
           restore-keys: |
             odc-data-${{ runner.os }}-
 
-      - name: OWASP Dependency-Check (CVSS >= 7 gate)
+      - name: Check NVD API key availability
+        id: nvd
         env:
-          # Optional: without it the NVD API is rate-limited. Never print it.
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [[ -n "${NVD_API_KEY:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::NVD_API_KEY is not configured; skipping OWASP Dependency-Check. OSV and Trivy remain active."
+          fi
+
+      - name: OWASP Dependency-Check (CVSS >= 7 gate)
+        if: steps.nvd.outputs.enabled == 'true'
+        env:
+          # Never print the key; it is only passed to the scanner process.
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: ./mvnw -B -ntp -Psecurity-scan org.owasp:dependency-check-maven:check
 
@@ -351,6 +368,7 @@ jobs:
           format: cyclonedx-json
           output-file: image-sbom.cdx.json
           artifact-name: image-sbom
+          upload-artifact: false
 
       - name: Upload container SBOM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
