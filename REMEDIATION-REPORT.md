@@ -12,8 +12,8 @@ quality-gate findings.
 
 | Gate | Result |
 | :--- | :--- |
-| `./mvnw clean verify` (Temurin 21.0.7) | BUILD SUCCESS, 229 tests, 0 failures/errors/skips |
-| `./mvnw clean verify` (OpenJDK 27.0.1) | BUILD SUCCESS, 229 tests, 0 failures/errors/skips |
+| `./mvnw clean verify` (Temurin 21.0.7) | BUILD SUCCESS, 340+ tests, 0 failures/errors/skips |
+| `./mvnw clean verify` (OpenJDK 27.0.1) | BUILD SUCCESS, 340+ tests, 0 failures/errors/skips |
 | JaCoCo bundle, line | 2014/2058 = 97.86% (gate 80%) |
 | JaCoCo bundle, branch | 511/574 = 89.02% (gate 80%) |
 | JaCoCo per class | 59/59 classes pass the 80% line and branch gates |
@@ -56,9 +56,11 @@ the only real-broker test.
 ### S3 - Default credentials usable outside development
 
 - Default `admin/admin123` and `user/user123` now exist only in the `local`
-  profile (`spring.profiles.default: local`).
+  profile, which must be activated explicitly (`SPRING_PROFILES_ACTIVE=local`
+  or `-Dspring-boot.run.profiles=local`); a bare run fails closed.
 - `SecurityStartupValidator` rejects blank, default or shorter-than-12-character
-  passwords in every non-local profile, including when secrets are absent.
+  passwords in every non-local profile, including when secrets are absent, and
+  refuses to collapse management endpoints onto the application port.
 - Evidence: `SecurityStartupValidatorTest`, `AuthenticationEdgeCasesTest`,
   `application-local.yml`.
 
@@ -266,16 +268,18 @@ Boot 4/Jackson 3.
 These items are documented in the generated technical documentation and should
 be closed or explicitly accepted before a production release:
 
-- `camel_kafka_publish_duration_seconds` currently exports `_count`, `_sum` and
-  `_max`; the Grafana percentile panels and the P95 alert use
-  `histogram_quantile` over `_bucket`. Enable percentile histograms or switch
-  those queries before relying on the latency alert.
-- The alert named `CamelKafkaCircuitOpen` measures login failures, not the
-  publishing circuit. Rename it or export a circuit-state gauge.
-- A `ServiceMonitor` and a `PodMonitor` select the same management endpoint;
-  Prometheus Operator may scrape the pod twice. Keep one object.
-- The Deployment's `checksum/config` annotation is a placeholder; ConfigMap
-  changes do not roll pods until CI or an operator supplies a real hash.
+- ~~`camel_kafka_publish_duration_seconds` exports only `_count`, `_sum` and
+  `_max` while the Grafana percentile panels and the P95 alert use
+  `histogram_quantile` over `_bucket`.~~ Resolved: the publish `Timer` now enables
+  `publishPercentileHistogram()`.
+- ~~The alert named `CamelKafkaCircuitOpen` measures login failures, not the
+  publishing circuit.~~ Resolved: the publishing alert is
+  `CamelKafkaPublishingCircuitOpen`.
+- ~~A `ServiceMonitor` and a `PodMonitor` select the same management
+  endpoint.~~ Resolved: `podmonitor.yaml` is no longer part of
+  `kustomization.yaml`.
+- ~~The Deployment's `checksum/config` annotation is a placeholder.~~ Resolved:
+  kustomize's `configMapGenerator` applies a content-hash suffix.
 - Security audit events go to stdout; retention depends on the log platform.
 - OIDC protects the machine API only; the dashboard still uses the local user
   store and has no OIDC browser login flow.

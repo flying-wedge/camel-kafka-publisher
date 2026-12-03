@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Applies request-size and per-instance rate limits at the HTTP edge.
@@ -76,6 +77,11 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
 
     private static final Logger LOG = LoggerFactory.getLogger(RequestProtectionFilter.class);
     private static final long WINDOW_MS = 60_000L;
+
+    /** Probes and static assets that must not consume the interactive budget. */
+    private static final Pattern EXEMPT_PATH = Pattern.compile(
+            "^/actuator/health.*|^/(?:css|js|images|fonts|webjars)/.*"
+                    + "|^/(?:favicon\\.ico|favicon\\.svg|site\\.webmanifest)$");
 
     private final SecurityHardeningProperties properties;
     private final ClientIpResolver clientIpResolver;
@@ -147,7 +153,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
             return;
         }
 
-        if (properties.isRateLimitEnabled() && !isExempt(request.getRequestURI())) {
+        if (properties.isRateLimitEnabled() && !isExempt(request.getRequestURI(), request.getContextPath())) {
             String client = resolveClient(request);
             ClientWindow window = currentWindow(client);
             int used = window.count.incrementAndGet();
@@ -157,7 +163,9 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
 
             if (used > properties.getMaxRequestsPerMinute()) {
                 LOG.debug("request_rejected reason=rate_limit client={} path={}", client, request.getRequestURI());
-                response.setHeader("Retry-After", "60");
+                long windowEndsAt = (window.windowId + 1L) * WINDOW_MS;
+                long retryAfter = Math.max(1L, (windowEndsAt - clock.millis() + 999L) / 1000L);
+                response.setHeader("Retry-After", String.valueOf(retryAfter));
                 response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), "Rate limit exceeded");
                 return;
             }
@@ -251,8 +259,10 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
         }
     }
 
-    private boolean isExempt(String path) {
-        return path.startsWith("/actuator/health");
+    private boolean isExempt(String path, String contextPath) {
+        // Servlet containers guarantee that the context path is a prefix of
+        // the request URI; stripping it keeps the match context-safe.
+        return EXEMPT_PATH.matcher(path.substring(contextPath.length())).matches();
     }
 
     private static final class ClientWindow {

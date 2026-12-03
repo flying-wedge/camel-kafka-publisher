@@ -38,7 +38,7 @@ public class DeadLetterProperties {
 
     /** Retries attempted against the configured DLQ endpoint before falling back. */
     @Min(0)
-    private int maxRetries = 2;
+    private int maxRetries = 0;
 
     /** Delay between DLQ delivery attempts. */
     @Min(0)

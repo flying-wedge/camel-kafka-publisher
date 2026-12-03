@@ -82,9 +82,7 @@ public class OpenApiConfig {
                         new Tag().name(ApiTags.ADMIN_METRICS)
                                 .description("Aggregated message-processing metrics"),
                         new Tag().name(ApiTags.OBSERVABILITY)
-                                .description("Runtime snapshots, probes and component health"),
-                        new Tag().name(ApiTags.ADMIN_UI)
-                                .description("Server-rendered login and dashboard pages")))
+                                .description("Runtime snapshots, probes and component health")))
                 .components(new Components()
                         .addSecuritySchemes(ApiSecurity.SCHEME_BASIC_AUTH, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)

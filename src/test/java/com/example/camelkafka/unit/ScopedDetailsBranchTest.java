@@ -107,6 +107,20 @@ class ScopedDetailsBranchTest {
                 .isEqualTo(LoginAttemptService.SCOPE_BROWSER);
     }
 
+    @Test
+    @DisplayName("Selects the API scope under a non-root context path")
+    void selectsApiScopeUnderContextPath() {
+        ScopedAuthenticationDetailsSource source = new ScopedAuthenticationDetailsSource();
+        MockHttpServletRequest request = request("/app/api/v1/events", null, null);
+        request.setContextPath("/app");
+        request.setServletPath("/api/v1/events");
+
+        WebAuthenticationDetails details = source.buildDetails(request);
+
+        assertThat(((ScopedWebAuthenticationDetails) details).getScope())
+                .isEqualTo(LoginAttemptService.SCOPE_API);
+    }
+
     private static MockHttpServletRequest request(String uri, String forwardedFor, String authorization) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
         request.setRemoteAddr("192.0.2.10");

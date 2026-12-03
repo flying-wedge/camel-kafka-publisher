@@ -66,7 +66,7 @@ class GlobalExceptionHandlerEdgeCoverageTest {
                 new ResponseStatusException(HttpStatus.NOT_FOUND));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(response.getBody().getDetail()).isEqualTo("Request failed");
+        assertThat(response.getBody().getDetail()).isEqualTo("Resource not found");
         assertThat(response.getBody().getTitle()).isEqualTo(HttpStatus.NOT_FOUND.toString());
     }
 }

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint release-check browser
+.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint release-check browser load
 
 help:
 	@echo "Targets:"
@@ -16,8 +16,9 @@ help:
 	@echo "  down          Stop the stack and remove containers, networks and volumes"
 	@echo "  security-scan Run OWASP Dependency-Check (CVSS >= 7 gate)"
 	@echo "  lint          Run shellcheck, hadolint, kubeconform, kube-linter and placeholder checks"
-	@echo "  release-check Verify release prerequisites (currently: SECURITY.md contact configured)"
+	@echo "  release-check Verify release prerequisites (security contact and ingress host)"
 	@echo "  browser       Run the opt-in Playwright dashboard test"
+	@echo "  load          Run the optional k6 publish load test (requires k6)"
 	@echo "  clean         Remove Maven build output"
 
 # JAVA_HOME is inherited from the environment. On macOS you can set it with
@@ -66,7 +67,10 @@ release-check:
 
 browser:
 	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
-	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest=DashboardBrowserTest test
+	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='*BrowserTest' test
+
+load:
+	k6 run -e BASE_URL=$${BASE_URL:-http://localhost:8080} scripts/load-test.js
 
 clean:
 	./mvnw clean

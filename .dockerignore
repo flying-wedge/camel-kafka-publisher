@@ -1,4 +1,5 @@
-target
+target/*
+!target/camel-kafka-publisher-release.jar
 .idea
 .vscode
 .git

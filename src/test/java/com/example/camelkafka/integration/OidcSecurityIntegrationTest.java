@@ -49,6 +49,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @LocalKafkaBroker
 @SpringBootTest(properties = {
         "app.security.oidc.enabled=true",
+        "app.security.oidc.issuer-uri=https://issuer.test",
+        "app.security.oidc.audiences=camel-api",
         "app.security.oidc.authorities-claim=roles",
         "app.security.oidc.authority-prefix=ROLE_"
 })

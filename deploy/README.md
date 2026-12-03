@@ -32,7 +32,7 @@ an event, consumes it from Kafka and verifies the Prometheus scrape target.
 Services:
 
 - App: `http://localhost:8080`
-- Management/Prometheus: `http://127.0.0.1:8081` (bound to loopback only)
+- Management/Actuator: `http://127.0.0.1:8081` (bound to loopback only)
 - Prometheus UI: `http://127.0.0.1:9090`
 - Kafka: `localhost:9092` from the host, `kafka:9092` inside the compose
   network. The broker exposes two listeners because a single advertised
@@ -104,7 +104,7 @@ The deployment runs the `prod` Spring profile, which:
 - disables Swagger UI and OpenAPI endpoints,
 - requires explicit, non-default admin/publisher credentials,
 - disables metric reset,
-- uses a Kafka DLQ topic with a durable local fallback,
+- uses a Kafka DLQ topic with a best-effort local fallback (lost on pod eviction),
 - exposes health and Prometheus only on the dedicated management port 8081,
 - enables request rate limiting, login lockout and strict topic validation.
 

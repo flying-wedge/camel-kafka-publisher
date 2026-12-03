@@ -78,13 +78,13 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("Preserves the status of ResponseStatusException")
+    @DisplayName("Preserves the status of ResponseStatusException without echoing its reason")
     void handlesResponseStatusException() {
         ResponseEntity<ProblemDetail> response = handler.handleResponseStatus(
                 new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "slow down"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-        assertThat(response.getBody().getDetail()).isEqualTo("slow down");
+        assertThat(response.getBody().getDetail()).isEqualTo("Too many requests");
     }
 
     @Test
@@ -128,7 +128,7 @@ class GlobalExceptionHandlerTest {
                 new NoResourceFoundException(HttpMethod.GET, "/missing", "/missing"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(response.getBody().getDetail()).contains("/missing");
+        assertThat(response.getBody().getDetail()).isEqualTo("Resource not found");
     }
 
     @Test
@@ -159,13 +159,13 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("Preserves the status of framework exceptions")
+    @DisplayName("Preserves framework status with a safe detail")
     void preservesFrameworkErrorStatus() {
         ResponseEntity<ProblemDetail> response = handler.handleUnexpected(
                 new ResponseStatusException(HttpStatus.CONFLICT, "conflict"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(response.getBody().getDetail()).isEqualTo("conflict");
+        assertThat(response.getBody().getDetail()).isEqualTo("Conflict");
     }
 
     @Test

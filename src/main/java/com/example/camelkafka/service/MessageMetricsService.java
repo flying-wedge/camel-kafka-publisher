@@ -111,6 +111,9 @@ public class MessageMetricsService {
 
         this.publishTimer = Timer.builder(METRIC_PUBLISH_DURATION)
                 .description("Duration taken to process and publish message to Kafka")
+                // Prometheus alerts and Grafana panels use histogram_quantile,
+                // which requires the _bucket series emitted by this option.
+                .publishPercentileHistogram()
                 .register(meterRegistry);
 
         meterRegistry.gauge(METRIC_MESSAGES_TOTAL, totalProcessed, AtomicLong::get);
@@ -130,13 +133,14 @@ public class MessageMetricsService {
      */
     public void recordSuccess(String correlationId, String eventType, String topic, String key,
                               long durationMs, int payloadSize) {
-        totalProcessed.incrementAndGet();
-        totalSucceeded.incrementAndGet();
+        synchronized (metricsLock) {
+            totalProcessed.incrementAndGet();
+            totalSucceeded.incrementAndGet();
+            recordDetails(correlationId, eventType, topic, key, AppStatus.SUCCESS, durationMs, null, payloadSize);
+        }
 
         successCounter.increment();
         publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
-
-        recordDetails(correlationId, eventType, topic, key, AppStatus.SUCCESS, durationMs, null, payloadSize);
         LOG.debug("message_metric_recorded status=SUCCESS correlationId={} eventType={} topic={} durationMs={}",
                 correlationId, eventType, topic, durationMs);
     }
@@ -154,17 +158,18 @@ public class MessageMetricsService {
      */
     public void recordFailure(String correlationId, String eventType, String topic, String key,
                               long durationMs, String errorMessage, int payloadSize) {
-        totalProcessed.incrementAndGet();
-        totalFailed.incrementAndGet();
-
-        failureCounter.increment();
-        publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
-
         // The recent-activity list is exposed by the admin API, so even a
         // caller that bypasses PublishMetricsRecorder cannot leak credentials
         // through the dashboard. Full detail remains in the server-side log.
         String exposedError = errorMessage == null ? null : SensitiveDataSanitizer.sanitize(errorMessage);
-        recordDetails(correlationId, eventType, topic, key, AppStatus.FAILED, durationMs, exposedError, payloadSize);
+        synchronized (metricsLock) {
+            totalProcessed.incrementAndGet();
+            totalFailed.incrementAndGet();
+            recordDetails(correlationId, eventType, topic, key, AppStatus.FAILED, durationMs, exposedError, payloadSize);
+        }
+
+        failureCounter.increment();
+        publishTimer.record(durationMs, TimeUnit.MILLISECONDS);
         LOG.warn("message_metric_recorded status=FAILED correlationId={} eventType={} topic={} durationMs={} reason={}",
                 correlationId, eventType, topic, durationMs, errorMessage);
     }
@@ -223,24 +228,26 @@ public class MessageMetricsService {
      */
     public DashboardMetrics getDashboardMetrics() {
         DashboardMetrics metrics = new DashboardMetrics();
-        long processed = totalProcessed.get();
-        long succeeded = totalSucceeded.get();
-        long failed = totalFailed.get();
-
-        metrics.setTotalProcessed(processed);
-        metrics.setTotalSucceeded(succeeded);
-        metrics.setTotalFailed(failed);
-
-        double successRate = processed > 0 ? succeeded * 100.0 / processed : 100.0;
-        double failureRate = processed > 0 ? failed * 100.0 / processed : 0.0;
-        metrics.setSuccessRatePercent(Math.round(successRate * 100.0) / 100.0);
-        metrics.setFailureRatePercent(Math.round(failureRate * 100.0) / 100.0);
-
-        long uptimeSeconds = Math.max(1, Instant.now().getEpochSecond() - startTime.getEpochSecond());
-        metrics.setUptimeSeconds(uptimeSeconds);
-        metrics.setThroughputPerSecond(Math.round((double) processed / uptimeSeconds * 100.0) / 100.0);
-
+        // One lock spans the totals and the detail structures so a concurrent
+        // reset can never produce totals that disagree with the snapshot.
         synchronized (metricsLock) {
+            long processed = totalProcessed.get();
+            long succeeded = totalSucceeded.get();
+            long failed = totalFailed.get();
+
+            metrics.setTotalProcessed(processed);
+            metrics.setTotalSucceeded(succeeded);
+            metrics.setTotalFailed(failed);
+
+            double successRate = processed > 0 ? succeeded * 100.0 / processed : 100.0;
+            double failureRate = processed > 0 ? failed * 100.0 / processed : 0.0;
+            metrics.setSuccessRatePercent(Math.round(successRate * 100.0) / 100.0);
+            metrics.setFailureRatePercent(Math.round(failureRate * 100.0) / 100.0);
+
+            long uptimeSeconds = Math.max(1, Instant.now().getEpochSecond() - startTime.getEpochSecond());
+            metrics.setUptimeSeconds(uptimeSeconds);
+            metrics.setThroughputPerSecond(Math.round((double) processed / uptimeSeconds * 100.0) / 100.0);
+
             List<Long> latencySnapshot = new ArrayList<>(latencies);
             if (!latencySnapshot.isEmpty()) {
                 Collections.sort(latencySnapshot);
@@ -268,12 +275,12 @@ public class MessageMetricsService {
             metrics.setEventsByTopic(eventsTopicMap);
 
             metrics.setRecentMessages(new ArrayList<>(recentMessages));
-        }
 
-        Map<String, Long> statusMap = new HashMap<>();
-        statusMap.put(AppStatus.SUCCESS, succeeded);
-        statusMap.put(AppStatus.FAILED, failed);
-        metrics.setEventsByStatus(statusMap);
+            Map<String, Long> statusMap = new HashMap<>();
+            statusMap.put(AppStatus.SUCCESS, succeeded);
+            statusMap.put(AppStatus.FAILED, failed);
+            metrics.setEventsByStatus(statusMap);
+        }
 
         return metrics;
     }
@@ -281,14 +288,16 @@ public class MessageMetricsService {
     /**
      * Resets all in-memory counters, distributions, history and latency samples.
      *
-     * <p>Micrometer counters are cumulative and are intentionally not reset;
-     * Prometheus rate calculations rely on monotonic counters.</p>
+     * <p>Micrometer counters and the publish timer are cumulative and are
+     * intentionally not reset; Prometheus rate calculations rely on monotonic
+     * counters. The total-messages gauge follows {@code totalProcessed} and
+     * therefore resets with it.</p>
      */
     public void resetMetrics() {
-        totalProcessed.set(0);
-        totalSucceeded.set(0);
-        totalFailed.set(0);
         synchronized (metricsLock) {
+            totalProcessed.set(0);
+            totalSucceeded.set(0);
+            totalFailed.set(0);
             eventTypeCounts.clear();
             topicCounts.clear();
             recentMessages.clear();

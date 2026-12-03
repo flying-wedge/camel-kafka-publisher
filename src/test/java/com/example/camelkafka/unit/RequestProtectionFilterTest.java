@@ -100,6 +100,16 @@ class RequestProtectionFilterTest {
     }
 
     @Test
+    @DisplayName("Static assets are exempt from rate limiting")
+    void staticAssetsAreExempt() throws Exception {
+        properties.setMaxRequestsPerMinute(1);
+        MockHttpServletRequest request = request("/css/dashboard.css");
+
+        assertThat(execute(request).getStatus()).isEqualTo(200);
+        assertThat(execute(request).getStatus()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("Trusted X-Forwarded-For addresses are used as the client key")
     void usesTrustedForwardedAddress() throws Exception {
         properties.setMaxRequestsPerMinute(1);
@@ -258,6 +268,17 @@ class RequestProtectionFilterTest {
 
         assertThat(execute(first).getStatus()).isEqualTo(200);
         assertThat(execute(second).getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    @DisplayName("Static assets are exempt under a non-root context path")
+    void staticAssetsAreExemptUnderContextPath() throws Exception {
+        properties.setMaxRequestsPerMinute(1);
+        MockHttpServletRequest request = request("/app/css/dashboard.css");
+        request.setContextPath("/app");
+
+        assertThat(execute(request).getStatus()).isEqualTo(200);
+        assertThat(execute(request).getStatus()).isEqualTo(200);
     }
 
     private MockHttpServletRequest request(String path) {

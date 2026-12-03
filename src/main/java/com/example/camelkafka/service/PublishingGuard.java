@@ -52,6 +52,7 @@ public class PublishingGuard {
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private volatile long openUntil;
     private volatile boolean probeInFlight;
+    private volatile long probeStartedAt;
 
     /**
      * Creates the guard for direct construction with the system clock.
@@ -104,27 +105,58 @@ public class PublishingGuard {
      * @return {@code true} when the circuit is closed or a probe may run
      */
     public synchronized boolean allowRequest() {
+        return tryAcquire() != null;
+    }
+
+    /**
+     * Attempts to acquire a publication permit.
+     *
+     * <p>The returned permit tells the caller whether it owns the single
+     * half-open probe. Only the owner may resolve the probe, so an unrelated
+     * in-flight request can never clear another request's probe. Legacy
+     * callers can keep using {@link #allowRequest()}.</p>
+     *
+     * @return a permit, or {@code null} when the circuit rejects the request
+     */
+    public synchronized Permit tryAcquire() {
         long now = clock.millis();
         if (openUntil == 0L) {
-            return true;
+            return new Permit(false);
         }
         if (now < openUntil) {
-            return false;
+            return null;
         }
         if (probeInFlight) {
-            return false;
+            if (now - probeStartedAt < probeTimeoutMs()) {
+                return null;
+            }
+            LOG.warn("publish_circuit_probe_timed_out elapsedMs={}", now - probeStartedAt);
         }
         probeInFlight = true;
+        probeStartedAt = now;
         LOG.info("publish_circuit_half_open");
-        return true;
+        return new Permit(true);
     }
 
     /**
      * Records a successful delivery and closes the circuit.
      */
     public synchronized void recordSuccess() {
+        recordSuccess(probeInFlight);
+    }
+
+    /**
+     * Records a successful delivery, resolving the probe only when the caller
+     * owns it.
+     *
+     * @param probeOwner whether the caller is the admitted half-open probe
+     */
+    public synchronized void recordSuccess(boolean probeOwner) {
         if (consecutiveFailures.get() != 0 || openUntil != 0L) {
             LOG.info("publish_circuit_closed previousFailures={}", consecutiveFailures.get());
+        }
+        if (!probeOwner && probeInFlight) {
+            LOG.debug("publish_circuit_probe_superseded_by_success");
         }
         consecutiveFailures.set(0);
         openUntil = 0L;
@@ -136,7 +168,19 @@ public class PublishingGuard {
      * reached.
      */
     public synchronized void recordFailure() {
-        probeInFlight = false;
+        recordFailure(probeInFlight);
+    }
+
+    /**
+     * Records a failed delivery, resolving the probe only when the caller owns
+     * it.
+     *
+     * @param probeOwner whether the caller is the admitted half-open probe
+     */
+    public synchronized void recordFailure(boolean probeOwner) {
+        if (probeOwner) {
+            probeInFlight = false;
+        }
         int failures = consecutiveFailures.incrementAndGet();
         if (failures >= properties.getCircuitFailureThreshold()) {
             openUntil = clock.millis() + properties.getCircuitOpenMs();
@@ -146,14 +190,45 @@ public class PublishingGuard {
 
     /**
      * Resolves a half-open probe without reporting a delivery outcome.
-     *
-     * <p>Callers that were admitted as a probe but returned early (for example
-     * a duplicate idempotency key) must call this method on every exit path;
-     * otherwise the circuit would remain half-open with no probe in flight and
-     * reject every subsequent request until restart.</p>
      */
     public synchronized void completeProbe() {
         probeInFlight = false;
+    }
+
+    /**
+     * Resolves a half-open probe only when the caller owns it.
+     *
+     * @param probeOwner whether the caller is the admitted half-open probe
+     */
+    public synchronized void releaseProbe(boolean probeOwner) {
+        if (probeOwner) {
+            probeInFlight = false;
+        }
+    }
+
+    private long probeTimeoutMs() {
+        return Math.max(1000L, properties.getCircuitOpenMs());
+    }
+
+    /**
+     * A permit returned by {@link #tryAcquire()}.
+     */
+    public static final class Permit {
+
+        private final boolean probe;
+
+        private Permit(boolean probe) {
+            this.probe = probe;
+        }
+
+        /**
+         * Returns whether this request owns the half-open probe.
+         *
+         * @return {@code true} for the single probe request
+         */
+        public boolean isProbe() {
+            return probe;
+        }
     }
 
     /**
@@ -213,6 +288,6 @@ public class PublishingGuard {
      */
     public long retryAfterSeconds() {
         long remaining = openUntil - clock.millis();
-        return remaining > 0 ? Math.max(1L, remaining / 1000L) : 0L;
+        return remaining > 0 ? Math.max(1L, (remaining + 999L) / 1000L) : 0L;
     }
 }

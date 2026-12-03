@@ -19,7 +19,6 @@ package com.example.camelkafka.config;
 
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -44,6 +43,16 @@ public class SecurityStartupValidator implements InitializingBean {
             SecurityProperties.LEGACY_USER_PASSWORD,
             "password", "changeme", "change-me", "secret", "admin", "user");
 
+    /** Profiles that explicitly opt in to development defaults. */
+    private static final Set<String> DEVELOPMENT_PROFILES = Set.of("local", "dev", "test");
+
+    /** Profiles that must never receive development defaults. */
+    private static final Set<String> PRODUCTION_PROFILES = Set.of("prod", "production", "staging");
+
+    /** Management endpoints that are too sensitive for an anonymous port. */
+    private static final Set<String> DANGEROUS_MANAGEMENT_ENDPOINTS = Set.of(
+            "env", "configprops", "beans", "loggers", "heapdump", "threaddump", "shutdown", "jolokia");
+
     /** Example-value prefixes that must never become real credentials. */
     private static final List<String> PLACEHOLDER_PREFIXES = List.of("replace-with-", "change-me", "your-");
 
@@ -66,12 +75,55 @@ public class SecurityStartupValidator implements InitializingBean {
      */
     @Override
     public void afterPropertiesSet() {
-        boolean local = environment.acceptsProfiles(Profiles.of("local", "dev", "test"));
+        // Only an explicitly activated development profile may use the
+        // well-known credentials. Spring's `spring.profiles.default` can make
+        // `local` active without anyone opting in; checking the active-profile
+        // list keeps a bare `java -jar` fail-closed while preserving the
+        // documented `-Dspring-boot.run.profiles=local` development flow.
+        List<String> activeProfiles = List.of(environment.getActiveProfiles()).stream()
+                .map(profile -> profile.toLowerCase(Locale.ROOT))
+                .toList();
+        boolean production = activeProfiles.stream().anyMatch(PRODUCTION_PROFILES::contains);
+        boolean local = !production && activeProfiles.stream().anyMatch(DEVELOPMENT_PROFILES::contains);
         validate("admin", properties.getAdmin(), local);
         validate("user", properties.getUser(), local);
+        if (!local) {
+            requireDedicatedManagementPort();
+            requireSafeManagementExposure();
+        }
         if (properties.getAdmin().getUsername().equalsIgnoreCase(properties.getUser().getUsername())) {
             throw new IllegalStateException(
                     "APP_SECURITY_ADMIN_USERNAME and APP_SECURITY_USER_USERNAME must differ");
+        }
+    }
+
+    private void requireDedicatedManagementPort() {
+        String managementPortValue = environment.getProperty("management.server.port", "8081");
+        String serverPortValue = environment.getProperty("server.port", "8080");
+        int managementPort = parsePort(managementPortValue, "management.server.port");
+        int serverPort = parsePort(serverPortValue, "server.port");
+        if (managementPort <= 0 || managementPort == serverPort) {
+            throw new IllegalStateException("Management endpoints must use a dedicated, non-zero port outside "
+                    + "local development. Set MANAGEMENT_PORT to a port different from SERVER_PORT.");
+        }
+    }
+
+    private void requireSafeManagementExposure() {
+        String exposure = environment.getProperty("management.endpoints.web.exposure.include", "");
+        for (String endpoint : exposure.split(",")) {
+            String name = endpoint.trim().toLowerCase(Locale.ROOT);
+            if ("*".equals(name) || DANGEROUS_MANAGEMENT_ENDPOINTS.contains(name)) {
+                throw new IllegalStateException("Refusing to expose sensitive management endpoint '" + name
+                        + "' outside local development. Limit MANAGEMENT_ENDPOINTS to health,prometheus.");
+            }
+        }
+    }
+
+    private static int parsePort(String value, String property) {
+        try {
+            return Integer.parseInt(value == null ? "" : value.trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalStateException("Invalid " + property + " value: '" + value + "'", ex);
         }
     }
 

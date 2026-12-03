@@ -18,7 +18,6 @@
 package com.example.camelkafka.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 /**
  * Settings for the optional log-only Kafka consumer route.
@@ -32,7 +31,6 @@ import org.springframework.stereotype.Component;
  * default topic ({@code events.consumer}) is deliberately distinct from the
  * producer's default topic.</p>
  */
-@Component
 @ConfigurationProperties(prefix = "app.kafka.consumer")
 public class KafkaConsumerProperties {
 

@@ -19,6 +19,7 @@ package com.example.camelkafka.route;
 
 import com.example.camelkafka.api.EventHeaders;
 import com.example.camelkafka.config.KafkaConsumerProperties;
+import com.example.camelkafka.security.SensitiveDataSanitizer;
 import org.apache.camel.builder.RouteBuilder;
 import org.apache.camel.component.kafka.KafkaConstants;
 import org.slf4j.Logger;
@@ -83,14 +84,14 @@ public class KafkaConsumerRoute extends RouteBuilder {
                             topic,
                             partition == null ? "unknown" : partition,
                             offset == null ? "unknown" : offset,
-                            payload(exchange.getIn().getBody()));
+                            preview(exchange.getIn().getBody()));
                 });
     }
 
-    private static String payload(Object body) {
-        if (body instanceof byte[] bytes) {
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
-        return String.valueOf(body);
+    private static String preview(Object body) {
+        String text = body instanceof byte[] bytes
+                ? new String(bytes, StandardCharsets.UTF_8) : String.valueOf(body);
+        String safe = SensitiveDataSanitizer.sanitize(text);
+        return safe.length() > 512 ? safe.substring(0, 512) + "... [truncated]" : safe;
     }
 }

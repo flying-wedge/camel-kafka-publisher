@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Java 21 (Java 27 is also verified)
+- Java 21 (CI-verified; Java 27 is a manual compatibility check)
 - Docker (Testcontainers, Compose smoke test)
 - GNU Make
 
@@ -28,7 +28,7 @@
    ```bash
    ./mvnw -q exec:java -Dexec.mainClass=com.microsoft.playwright.CLI \
      -Dexec.args="install chromium"
-   ./mvnw -DexcludedGroups= -Dgroups=browser -Dtest=DashboardBrowserTest test
+   ./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='*BrowserTest' test
    ```
 
 6. Run the Compose smoke test when the image or runtime configuration changes:

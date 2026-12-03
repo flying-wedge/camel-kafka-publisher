@@ -3,14 +3,7 @@ name: Verification Pipeline
 on:
   push:
     branches: ["**"]
-    # Documentation-only commits cannot affect any gate below.
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   # Discover CVEs published after the last commit.
   schedule:
     - cron: "17 3 * * *"
@@ -34,7 +27,10 @@ concurrency:
 #   Semgrep              custom ERROR+WARNING rules and OWASP/security-audit
 #                        registry ERROR rules both fail the job
 #   Linters              shellcheck, hadolint, kubeconform (incl. CRDs),
-#                        kube-linter, actionlint and gitleaks: any finding fails
+#                        kube-linter, actionlint, gitleaks, trailing whitespace
+#                        and JSON artifact validation: any finding fails
+#   Extra verify gates   configuration/.env.example drift, context-path SEO,
+#                        optional consumer context, release Docker build context
 
 jobs:
   verify:
@@ -60,6 +56,15 @@ jobs:
         env:
           CI: "true"
         run: ./mvnw -B -ntp -DskipDockerTests=false verify
+
+      - name: Verify release Docker build context
+        run: |
+          set -euo pipefail
+          cp target/camel-kafka-publisher-*.jar target/camel-kafka-publisher-release.jar
+          docker build --target prebuilt \
+            --build-arg JAR_SOURCE=prebuilt \
+            --build-arg JAR_PATH=target/camel-kafka-publisher-release.jar \
+            -t camel-kafka-release-context:ci .
 
       - name: Upload verification reports
         if: always()
@@ -131,7 +136,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/owasp/dependency-check-data
-          key: odc-data-${{ runner.os }}-${{ github.run_id }}
+          key: odc-data-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             odc-data-${{ runner.os }}-
 
@@ -237,7 +242,7 @@ jobs:
         run: ./mvnw -B -ntp -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install --with-deps chromium"
 
       - name: Run browser test
-        run: ./mvnw -B -ntp -DexcludedGroups= -Dgroups=browser -Dtest=DashboardBrowserTest -DskipDockerTests=true -Djacoco.skip=true test
+        run: ./mvnw -B -ntp -DexcludedGroups= -Dgroups=browser -Dtest='*BrowserTest' -DskipDockerTests=true -Djacoco.skip=true test
 
   codeql:
     name: CodeQL
@@ -292,6 +297,34 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Run image and verify non-root liveness
+        run: |
+          set -euo pipefail
+          docker run -d --name camel-ci \
+            -e SPRING_PROFILES_ACTIVE=local \
+            -e MANAGEMENT_PORT=8081 \
+            -p 18080:8080 -p 18081:8081 \
+            camel-kafka-publisher:ci
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18081/actuator/health/liveness \
+              | grep -q '"status":"UP"'; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "${ready}" != "1" ]; then
+            docker logs camel-ci
+            exit 1
+          fi
+          test "$(docker exec camel-ci id -u)" = "999"
+          docker rm -f camel-ci
+
+      - name: Clean up runtime smoke container
+        if: always()
+        run: docker rm -f camel-ci >/dev/null 2>&1 || true
+
       - name: Set up Trivy with cached DB
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
@@ -302,7 +335,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/trivy/db
-          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
+          key: trivy-db-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             trivy-db-${{ runner.os }}-
 
@@ -417,6 +450,23 @@ jobs:
           # Verified against actionlint_1.7.12_checksums.txt.
           echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz' | sha256sum -c -
           tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+
+      - name: Check trailing whitespace
+        run: |
+          set -euo pipefail
+          if git grep -nI -E '[[:blank:]]+$' -- \
+            '*.java' '*.yml' '*.yaml' '*.md' '*.html' '*.css' '*.js' '*.sh' \
+            '*.properties' '*.json' '*.xml'; then
+            echo "::error::Trailing whitespace found" >&2
+            exit 1
+          fi
+
+      - name: Validate JSON artifacts
+        run: |
+          set -euo pipefail
+          python3 -m json.tool src/main/resources/static/site.webmanifest > /dev/null
+          python3 -m json.tool postman/camel-kafka-publisher.postman_collection.json > /dev/null
+          python3 -m json.tool deploy/grafana/dashboard.json > /dev/null
 
       - name: Validate workflow YAML
         run: actionlint -color

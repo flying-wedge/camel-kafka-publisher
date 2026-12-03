@@ -63,7 +63,14 @@ public final class PublishMetricsRecorder {
         int payloadSize = payloadSize(exchange);
         long duration = duration(exchange);
 
-        metricsService.recordSuccess(correlationId, eventType, topic, key, duration, payloadSize);
+        try {
+            metricsService.recordSuccess(correlationId, eventType, topic, key, duration, payloadSize);
+        } catch (RuntimeException ex) {
+            // Telemetry must never turn an acknowledged Kafka delivery into a
+            // failure that releases the claim or DLQs the already-sent event.
+            LOG.warn("publish_success_metrics_failed correlationId={} reason={}",
+                    correlationId, ex.getMessage());
+        }
         LOG.debug("kafka_publish_succeeded eventType={} topic={} correlationId={} durationMs={}",
                 eventType, topic, correlationId, duration);
     }
@@ -88,7 +95,12 @@ public final class PublishMetricsRecorder {
         // or any admin response. The unsanitized detail stays in this log line.
         String errorMsg = SensitiveDataSanitizer.sanitize(detail);
 
-        metricsService.recordFailure(correlationId, eventType, topic, key, duration, errorMsg, payloadSize);
+        try {
+            metricsService.recordFailure(correlationId, eventType, topic, key, duration, errorMsg, payloadSize);
+        } catch (RuntimeException ex) {
+            LOG.warn("publish_failure_metrics_failed correlationId={} reason={}",
+                    correlationId, ex.getMessage());
+        }
         exchange.getIn().setHeader(EventHeaders.ORIGINAL_TOPIC, topic);
         exchange.getIn().setHeader(EventHeaders.FAILURE_REASON, errorMsg);
         exchange.getIn().setHeader(EventHeaders.FAILURE_TIMESTAMP, System.currentTimeMillis());

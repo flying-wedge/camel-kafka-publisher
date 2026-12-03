@@ -10,8 +10,10 @@ resources:
   - hpa.yaml
   - pdb.yaml
   - networkpolicy.yaml
+  # Only one scrape object may select the pod, otherwise Prometheus stores
+  # duplicate samples and every rate()/increase() is roughly doubled.
+  # ServiceMonitor is preferred because it follows Service discovery.
   - servicemonitor.yaml
-  - podmonitor.yaml
 
 # Generate the ConfigMap from a plain key/value file. Kustomize appends a
 # content hash to its name and rewrites the Deployment's configMapRef, which is

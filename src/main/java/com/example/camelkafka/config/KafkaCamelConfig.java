@@ -76,7 +76,7 @@ public class KafkaCamelConfig {
      */
     @PostConstruct
     void logConfiguration() {
-        LOG.info("kafka_configuration_loaded brokers={} defaultTopic={}", kafkaBrokers, defaultTopic);
+        LOG.debug("kafka_configuration_loaded brokers={} defaultTopic={}", kafkaBrokers, defaultTopic);
     }
 
     /**

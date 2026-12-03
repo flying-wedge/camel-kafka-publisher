@@ -54,18 +54,14 @@ docker compose ps --status running kafka 2>/dev/null | grep -q 'kafka' \
     || fail "kafka is not running in the Compose project '${COMPOSE_PROJECT}'"
 
 log "waiting for ${CORRELATION_ID} on topic ${SMOKE_TOPIC}"
-consumed=""
-deadline=$((SECONDS + 30))
-while (( SECONDS < deadline )); do
-    # An empty poll result is expected until the consumer sees the record.
-    consumed=$(docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
-        --bootstrap-server kafka:9092 \
-        --topic "${SMOKE_TOPIC}" \
-        --from-beginning \
-        --timeout-ms 3000 2>/dev/null | grep "${CORRELATION_ID}" || true)
-    [[ -n "${consumed}" ]] && break
-    sleep 1
-done
+# A single consumer run covers the whole retry window. Re-running with
+# --from-beginning on every poll re-reads the entire topic history and can hide
+# the record on a busy topic.
+consumed=$(docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+    --bootstrap-server kafka:9092 \
+    --topic "${SMOKE_TOPIC}" \
+    --from-beginning \
+    --timeout-ms 15000 2>/dev/null | grep "${CORRELATION_ID}" || true)
 [[ -n "${consumed}" ]] || fail "event ${CORRELATION_ID} was not found on ${SMOKE_TOPIC}"
 log "consume verified"
 

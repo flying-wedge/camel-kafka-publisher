@@ -29,6 +29,8 @@ spec:
           port: 8081
     # Kubelet probes originate from node addresses, not pods. Restrict this to
     # the cluster's node/pod CIDRs; adjust the ranges to your installation.
+    # Only the management port is needed here: public traffic on 8080 must
+    # come from the ingress controller, never from arbitrary private pods.
     - from:
         - ipBlock:
             cidr: 10.0.0.0/8
@@ -37,8 +39,6 @@ spec:
         - ipBlock:
             cidr: 192.168.0.0/16
       ports:
-        - protocol: TCP
-          port: 8080
         - protocol: TCP
           port: 8081
   egress:

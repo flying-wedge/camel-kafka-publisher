@@ -142,7 +142,11 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-oauth2-resource-server</artifactId>
         </dependency>
-        <!-- JwtDecoders/NimbusJwtDecoder used by the optional OIDC resource server. -->
+        <!-- JwtDecoders/NimbusJwtDecoder/JwtValidators used by the optional OIDC resource server. -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-core</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-oauth2-jose</artifactId>
@@ -341,11 +345,6 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.apache.camel</groupId>
-            <artifactId>camel-mock</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter-api</artifactId>
             <scope>test</scope>
@@ -456,6 +455,10 @@
                     <systemPropertyVariables>
                         <!-- Docker is required by default; opt out locally with -DskipDockerTests=true. -->
                         <skipDockerTests>${skipDockerTests}</skipDockerTests>
+                        <!-- Development defaults are only allowed for an explicitly
+                             activated profile, so the test context opts in rather
+                             than relying on spring.profiles.default. -->
+                        <spring.profiles.active>local</spring.profiles.active>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -573,7 +576,11 @@
                         <ignoredDependency>org.apache.camel:camel-core-engine</ignoredDependency>
                         <ignoredDependency>com.fasterxml.jackson.core:jackson-databind</ignoredDependency>
                         <ignoredDependency>com.fasterxml.jackson.core:jackson-core</ignoredDependency>
-                        <!-- Camel's starter auto-configuration references camel-mock at runtime. -->
+                        <!-- Used by Camel route tests (MockEndpoint) and supplied
+                             transitively by the Camel starter. Declaring it again
+                             as a test dependency breaks Camel's component
+                             auto-configuration, so the analyzer warning is
+                             suppressed explicitly instead. -->
                         <ignoredDependency>org.apache.camel:camel-mock</ignoredDependency>
                         <!-- Runtime logging backend, also used directly by log-capturing tests. -->
                         <ignoredDependency>ch.qos.logback:logback-classic</ignoredDependency>

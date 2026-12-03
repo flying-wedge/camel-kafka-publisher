@@ -1,6 +1,11 @@
 # Local development profile: the only place where well-known credentials exist.
 server:
   forward-headers-strategy: none
+  servlet:
+    session:
+      cookie:
+        # The local Compose demo is served over plain HTTP.
+        secure: ${SESSION_COOKIE_SECURE:false}
 
 management:
   endpoint:
@@ -20,6 +25,8 @@ springdoc:
 app:
   security:
     show-credential-hint: true
+    hardening:
+      allow-metrics-reset: ${ALLOW_METRICS_RESET:true}
     admin:
       username: ${APP_SECURITY_ADMIN_USERNAME:admin}
       password: ${APP_SECURITY_ADMIN_PASSWORD:admin123}

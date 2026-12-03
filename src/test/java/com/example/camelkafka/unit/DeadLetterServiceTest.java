@@ -21,9 +21,15 @@ import com.example.camelkafka.route.KafkaProducerRoute;
 import com.example.camelkafka.service.DeadLetterService;
 import com.example.camelkafka.support.DeadLetterServiceTestSupport;
 import org.apache.camel.Exchange;
+import org.apache.camel.component.kafka.KafkaConstants;
+import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +37,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 @DisplayName("Unit Tests - DeadLetterService fallback")
@@ -196,6 +203,121 @@ class DeadLetterServiceTest extends DeadLetterServiceTestSupport {
             assertThat(entry.getBody()).isEmpty();
             assertThat(entry.getReason()).doesNotContain("\n", "\t", "\r");
         });
+    }
+
+    @Test
+    @DisplayName("Preserves the event type and partition key when publishing a retained entry")
+    void replayPreservesKeyAndEventType() {
+        Exchange failed = exchange("corr-key", "events.orders", "ORDER", "{\"id\":7}");
+        failed.getIn().setHeader(KafkaConstants.KEY, "ORD-7");
+        assertThat(service.storeFallback(failed, null)).isTrue();
+
+        DeadLetterService.DlqEntry entry = service.list(10).get(0);
+        assertThat(entry.getPartitionKey()).isEqualTo("ORD-7");
+        service.publish(entry);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> headers = ArgumentCaptor.forClass(Map.class);
+        verify(producerTemplate).sendBodyAndHeaders(eq(KafkaProducerRoute.DIRECT_PUBLISH_URI),
+                eq("{\"id\":7}"), headers.capture());
+        assertThat(headers.getValue())
+                .containsEntry(KafkaConstants.KEY, "ORD-7")
+                .containsEntry(KafkaProducerRoute.HEADER_EVENT_TYPE, "ORDER");
+    }
+
+    @Test
+    @DisplayName("Replays the oldest fallback file first")
+    void replaysOldestFileFirst() throws Exception {
+        java.nio.file.Files.writeString(tempDir.resolve("dlq-20260101-00.jsonl"),
+                fallbackLine("old", "old-body"), java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.writeString(tempDir.resolve("dlq-20260102-00.jsonl"),
+                fallbackLine("new", "new-body"), java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(service.replay(10)).isEqualTo(2);
+
+        ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+        verify(producerTemplate, times(2)).sendBodyAndHeaders(eq(KafkaProducerRoute.DIRECT_PUBLISH_URI),
+                bodies.capture(), anyMap());
+        assertThat(bodies.getAllValues()).containsExactly("old-body", "new-body");
+    }
+
+    @Test
+    @DisplayName("A prune failure does not mark a persisted entry as lost")
+    void pruneFailureDoesNotReportDataLoss() throws Exception {
+        java.nio.file.Path stubborn = tempDir.resolve("dlq-20200101-00.jsonl");
+        java.nio.file.Files.createDirectories(stubborn);
+        java.nio.file.Files.writeString(stubborn.resolve("keep"), "x");
+
+        assertThat(service.storeFallback(exchange("corr-prune", "events.a", "A", "{}"), null)).isTrue();
+        assertThat(service.list(10)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Bounds list and replay scans by total bytes")
+    void boundsScansByBytes() throws Exception {
+        java.nio.file.Files.writeString(tempDir.resolve("dlq-20260101-00.jsonl"),
+                "x".repeat(8 * 1024 * 1024 + 16), java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(service.list(10)).isEmpty();
+        assertThat(service.replay(10)).isZero();
+    }
+
+    @Test
+    @DisplayName("Publishes legacy entries without optional event type or partition key")
+    void publishesEntryWithoutOptionalMetadata() {
+        DeadLetterService.DlqEntry entry = new DeadLetterService.DlqEntry(
+                "dlq-20260101-00.jsonl", 1L, "cid", "events.orders", null, "reason", "body", " ");
+
+        service.publish(entry);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> headers = ArgumentCaptor.forClass(Map.class);
+        verify(producerTemplate).sendBodyAndHeaders(eq(KafkaProducerRoute.DIRECT_PUBLISH_URI),
+                eq("body"), headers.capture());
+        assertThat(headers.getValue())
+                .doesNotContainKey(KafkaProducerRoute.HEADER_EVENT_TYPE)
+                .doesNotContainKey(KafkaConstants.KEY);
+    }
+
+    @Test
+    @DisplayName("Parses legacy six-field records and unknown correlations")
+    void parsesLegacyRecordsAndUnknownCorrelation() throws Exception {
+        java.nio.file.Files.writeString(tempDir.resolve("dlq-20260101-00.jsonl"),
+                "1\tcid\tevents.orders\tORDER\treason\t"
+                        + Base64.getEncoder().encodeToString("legacy".getBytes(StandardCharsets.UTF_8))
+                        + System.lineSeparator(), java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(service.list(10)).singleElement().satisfies(entry -> {
+            assertThat(entry.getPartitionKey()).isNull();
+            assertThat(entry.getBody()).isEqualTo("legacy");
+        });
+
+        Exchange noCorrelation = exchange(null, "events.a", "A", "{}");
+        assertThat(service.storeFallback(noCorrelation, null)).isTrue();
+        assertThat(service.list(10)).anySatisfy(entry ->
+                assertThat(entry.getCorrelationId()).isEqualTo("unknown"));
+    }
+
+    @Test
+    @DisplayName("Quarantines entries that repeatedly fail replay")
+    void quarantinesRepeatedReplayFailures() {
+        service.storeFallback(exchange("corr-quarantine", "events.a", "A", "{}"),
+                new IllegalStateException("outage"));
+        doThrow(new IllegalStateException("still down"))
+                .when(producerTemplate).sendBodyAndHeaders(anyString(), any(), anyMap());
+
+        assertThat(service.replay(10)).isZero();
+        assertThat(service.replay(10)).isZero();
+        assertThat(service.replay(10)).isZero();
+        assertThat(service.replay(10)).isZero();
+
+        verify(producerTemplate, times(3))
+                .sendBodyAndHeaders(anyString(), any(), anyMap());
+    }
+
+    private static String fallbackLine(String correlationId, String body) {
+        return String.join("\t", "1", correlationId, "events.orders", "ORDER", "reason",
+                Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.UTF_8)), "key");
     }
 
 }

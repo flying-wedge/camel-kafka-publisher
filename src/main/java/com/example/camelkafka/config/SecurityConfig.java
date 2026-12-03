@@ -43,8 +43,12 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
@@ -56,7 +60,9 @@ import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Configures two separate security boundaries:
@@ -83,12 +89,24 @@ public class SecurityConfig {
 
     private static final Logger LOG = LoggerFactory.getLogger(SecurityConfig.class);
 
+    /** Static assets that may be cached by browsers and shared proxies. */
+    private static final Pattern STATIC_ASSET = Pattern.compile(
+            "^/(?:css|js|images|fonts|webjars)/.*|^/(?:favicon\\.ico|favicon\\.svg|site\\.webmanifest)$");
+
     /** Custom response headers emitted by both filter chains. */
     private static final HeaderWriter CUSTOM_HEADERS = (request, response) -> {
         response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
         response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
         response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    };
+
+    /** Explicit cache policy: immutable assets, no-store for dynamic content. */
+    private static final HeaderWriter CACHE_HEADERS = (request, response) -> {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        response.setHeader("Cache-Control", STATIC_ASSET.matcher(path).matches()
+                ? "public, max-age=3600"
+                : "no-cache, no-store, max-age=0, must-revalidate");
     };
 
     /** Environment profile in which API documentation must not be public. */
@@ -233,9 +251,16 @@ public class SecurityConfig {
         ScopedAuthenticationDetailsSource source = detailsSource.getIfAvailable();
         http
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers(ApiPaths.LOGIN, ApiPaths.ERROR, ApiPaths.FAVICON,
-                                    ApiPaths.CSS_ALL, ApiPaths.JS_ALL, ApiPaths.WEBJARS_ALL,
-                                    ApiPaths.ACTUATOR_ALL).permitAll();
+                    auth.requestMatchers(ApiPaths.HOME, ApiPaths.LOGIN, ApiPaths.ERROR, ApiPaths.FAVICON,
+                                    ApiPaths.FAVICON_SVG, ApiPaths.WEB_MANIFEST, ApiPaths.ROBOTS,
+                                    ApiPaths.SITEMAP, ApiPaths.LLMS_TXT, ApiPaths.CSS_ALL, ApiPaths.JS_ALL,
+                                    ApiPaths.WEBJARS_ALL, ApiPaths.ACTUATOR_HEALTH_ALL,
+                                    ApiPaths.ACTUATOR_INFO, ApiPaths.ACTUATOR_PROMETHEUS).permitAll();
+                    // Only probes, info and the scrape endpoint may be
+                    // anonymous if the management port is ever collapsed onto
+                    // the application port. Everything else (env, loggers,
+                    // heapdump, ...) stays admin-only on this chain.
+                    auth.requestMatchers(ApiPaths.ACTUATOR_ALL).hasRole(ApiRoles.ADMIN);
                     if (!List.of(environment.getActiveProfiles()).contains(PRODUCTION_PROFILE)) {
                         // Swagger/OpenAPI is a development aid, never public in production.
                         auth.requestMatchers(ApiPaths.SWAGGER_UI, ApiPaths.SWAGGER_UI_ALL,
@@ -270,9 +295,11 @@ public class SecurityConfig {
     private void applySecurityHeaders(
             org.springframework.security.config.annotation.web.configurers.HeadersConfigurer<HttpSecurity> headers) {
         headers
+                .cacheControl(cache -> cache.disable())
                 .frameOptions(frame -> frame.deny())
                 .referrerPolicy(referrer -> referrer
                         .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                .addHeaderWriter(CACHE_HEADERS)
                 .addHeaderWriter(CUSTOM_HEADERS);
     }
 
@@ -292,12 +319,28 @@ public class SecurityConfig {
         synchronized (this) {
             if (jwtDecoder == null) {
                 String jwkSetUri = oidcProperties.getJwkSetUri();
-                jwtDecoder = StringUtils.hasText(jwkSetUri)
+                NimbusJwtDecoder decoder = StringUtils.hasText(jwkSetUri)
                         ? NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build()
-                        : JwtDecoders.fromIssuerLocation(oidcProperties.getIssuerUri());
+                        : NimbusJwtDecoder.withIssuerLocation(oidcProperties.getIssuerUri()).build();
+                decoder.setJwtValidator(jwtValidator());
+                jwtDecoder = decoder;
             }
             return jwtDecoder;
         }
+    }
+
+    private OAuth2TokenValidator<Jwt> jwtValidator() {
+        List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
+        String issuer = oidcProperties.getIssuerUri();
+        if (StringUtils.hasText(issuer) && !issuer.contains(".invalid")) {
+            validators.add(JwtValidators.createDefaultWithIssuer(issuer));
+        }
+        List<String> audiences = oidcProperties.getAudiences().stream()
+                .filter(StringUtils::hasText)
+                .toList();
+        validators.add(new JwtClaimValidator<List<String>>("aud",
+                audience -> audience != null && audience.stream().anyMatch(audiences::contains)));
+        return new DelegatingOAuth2TokenValidator<>(validators);
     }
 
     private JwtAuthenticationConverter jwtAuthenticationConverter() {

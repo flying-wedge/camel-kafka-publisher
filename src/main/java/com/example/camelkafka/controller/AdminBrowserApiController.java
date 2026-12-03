@@ -29,6 +29,7 @@ import com.example.camelkafka.service.AdminOperationsFacade;
 import com.example.camelkafka.service.DeadLetterService;
 import com.example.camelkafka.service.EventPublisherService;
 import com.example.camelkafka.service.MessageMetricsService;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,7 @@ import java.util.Optional;
  * {@code X-CSRF-TOKEN} header, so no credentials are embedded in the page.</p>
  */
 @RestController
+@Hidden
 @RequestMapping(ApiPaths.ADMIN_BROWSER_API)
 public class AdminBrowserApiController {
 

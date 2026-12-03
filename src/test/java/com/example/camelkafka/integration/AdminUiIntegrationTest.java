@@ -81,6 +81,7 @@ class AdminUiIntegrationTest {
                 .andExpect(header().string("Cross-Origin-Opener-Policy", "same-origin"))
                 .andExpect(header().string("Cross-Origin-Embedder-Policy", "require-corp"))
                 .andExpect(header().string("Cross-Origin-Resource-Policy", "same-origin"))
+                .andExpect(header().string("X-Robots-Tag", "noindex, nofollow, noarchive"))
                 .andExpect(header().exists(CspNonceFilter.HEADER_NAME))
                 .andReturn();
 
@@ -90,6 +91,35 @@ class AdminUiIntegrationTest {
 
         assertThat(document.title()).isEqualTo(DASHBOARD_TITLE);
         assertThat(document.selectFirst("h1").text()).contains("Apache Camel Kafka Middleware");
+        assertThat(document.selectFirst("meta[name=viewport]").attr("content"))
+                .contains("width=device-width");
+        assertThat(document.selectFirst("meta[name=color-scheme]").attr("content"))
+                .isEqualTo("dark");
+        assertThat(document.selectFirst(".brand-mark").text()).isEqualTo("CK");
+        assertThat(document.select(".kpi-index")).hasSize(4);
+        assertThat(html).doesNotContain("🐪").doesNotContain("🚀");
+        assertThat(document.selectFirst("meta[name=description]").attr("content"))
+                .contains("Admin observability console");
+        assertThat(document.selectFirst("meta[name=robots]").attr("content"))
+                .contains("noindex");
+        assertThat(document.selectFirst("link[rel=canonical]").attr("href"))
+                .endsWith("/admin/dashboard");
+        assertThat(document.selectFirst("meta[property=og:title]")).isNotNull();
+        assertThat(document.selectFirst("meta[property=og:url]").attr("content"))
+                .endsWith("/admin/dashboard");
+        assertThat(document.selectFirst("meta[name=twitter:card]").attr("content"))
+                .isEqualTo("summary");
+        assertThat(document.selectFirst("link[rel=manifest]").attr("href"))
+                .isEqualTo("/site.webmanifest");
+        assertThat(document.selectFirst("link[rel=icon]").attr("href"))
+                .isEqualTo("/favicon.svg");
+        assertThat(document.selectFirst("link[rel=alternate][type=text/plain]").attr("href"))
+                .isEqualTo("/llms.txt");
+        Element structuredData = document.selectFirst("script[type=application/ld+json]");
+        assertThat(structuredData).isNotNull();
+        assertThat(structuredData.attr("nonce")).isNotBlank();
+        assertThat(structuredData.data()).contains("\"@type\": \"WebApplication\"");
+        assertThat(document.select("table caption")).hasSize(2);
 
         Element inlineScript = document.selectFirst("script[nonce]");
         assertThat(inlineScript).isNotNull();
@@ -130,7 +160,7 @@ class AdminUiIntegrationTest {
         assertThat(templates).containsExactly(
                 "ORDER_CREATED", "PAYMENT_PROCESSED", "USER_SIGNUP", "INVENTORY_ALERT");
 
-        assertThat(html).contains("const refreshIntervalMs = 2500");
+        assertThat(html).contains("const refreshIntervalMs = Math.max(1000");
         assertThat(html).contains("Auto-refresh (");
         assertThat(html).contains("2.5");
         assertThat(html).contains("events.general");
@@ -147,6 +177,119 @@ class AdminUiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(DASHBOARD_TITLE)));
+    }
+
+    @Test
+    @DisplayName("Renders the public landing page with indexable SEO metadata")
+    void rendersLandingPage() throws Exception {
+        MvcResult result = mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(header().exists(CspNonceFilter.HEADER_NAME))
+                .andReturn();
+
+        Document document = Jsoup.parse(result.getResponse().getContentAsString());
+        assertThat(document.title()).contains("Apache Camel Kafka Middleware");
+        assertThat(document.selectFirst("h1").text())
+                .contains("Reliable event publishing");
+        assertThat(document.selectFirst("meta[name=color-scheme]").attr("content"))
+                .isEqualTo("dark");
+        assertThat(document.selectFirst(".brand-mark").text()).isEqualTo("CK");
+        assertThat(document.selectFirst(".hero-panel")).isNotNull();
+        assertThat(document.select(".feature-index")).hasSize(4);
+        assertThat(document.selectFirst("meta[name=viewport]").attr("content"))
+                .contains("width=device-width");
+        assertThat(document.selectFirst("meta[name=description]").attr("content"))
+                .contains("Spring Boot and Apache Camel");
+        assertThat(document.selectFirst("meta[name=robots]").attr("content"))
+                .contains("index, follow");
+        assertThat(document.selectFirst("link[rel=canonical]").attr("href"))
+                .endsWith("/");
+        assertThat(document.selectFirst("meta[property=og:title]")).isNotNull();
+        assertThat(document.selectFirst("link[rel=manifest]").attr("href"))
+                .isEqualTo("/site.webmanifest");
+        Element structuredData = document.selectFirst("script[type=application/ld+json]");
+        assertThat(structuredData).isNotNull();
+        assertThat(structuredData.attr("nonce")).isNotBlank();
+        assertThat(structuredData.data()).contains("\"@type\": \"SoftwareApplication\"");
+        assertThat(document.select("[style]")).isEmpty();
+        assertThat(document.selectFirst("a[href='/login']")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Serves robots.txt with the admin and API exclusions")
+    void servesRobotsTxt() throws Exception {
+        MvcResult result = mockMvc.perform(get("/robots.txt"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .contains("User-agent: *")
+                .contains("Disallow: /admin")
+                .contains("Disallow: /api/")
+                .contains("Sitemap: http://localhost/sitemap.xml");
+    }
+
+    @Test
+    @DisplayName("Serves an XML sitemap for the public pages")
+    void servesSitemapXml() throws Exception {
+        MvcResult result = mockMvc.perform(get("/sitemap.xml"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_XML))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .contains("<urlset")
+                .contains("<loc>http://localhost/</loc>")
+                .contains("<loc>http://localhost/login</loc>");
+    }
+
+    @Test
+    @DisplayName("Serves an llms.txt summary for AI assistants")
+    void servesLlmsTxt() throws Exception {
+        MvcResult result = mockMvc.perform(get("/llms.txt"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .contains("# Apache Camel Kafka Middleware")
+                .contains("## Public pages")
+                .contains("http://localhost/login")
+                .contains("Application version:");
+    }
+
+    @Test
+    @DisplayName("Caches immutable assets while keeping HTML and APIs out of caches")
+    void appliesCachePolicy() throws Exception {
+        MvcResult css = mockMvc.perform(get("/css/dashboard.css"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(css.getResponse().getHeader("Cache-Control"))
+                .contains("public")
+                .contains("max-age=3600");
+
+        MvcResult home = mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(home.getResponse().getHeader("Cache-Control"))
+                .contains("no-store");
+    }
+
+    @Test
+    @DisplayName("Serves the SVG favicon and web app manifest")
+    void servesMobileAssets() throws Exception {
+        mockMvc.perform(get("/favicon.svg"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("image/svg+xml"));
+
+        MvcResult manifest = mockMvc.perform(get("/site.webmanifest"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(manifest.getResponse().getContentAsString())
+                .contains("\"start_url\": \".\"")
+                .contains("\"src\": \"favicon.svg\"");
     }
 
     @Test

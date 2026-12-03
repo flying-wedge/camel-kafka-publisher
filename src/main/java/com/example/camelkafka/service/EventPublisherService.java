@@ -140,7 +140,8 @@ public class EventPublisherService {
                     System.currentTimeMillis() - startTime);
         }
 
-        if (!publishingGuard.allowRequest()) {
+        PublishingGuard.Permit permit = publishingGuard.tryAcquire();
+        if (permit == null) {
             bulkhead.release();
             return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
                     publishingGuard.openErrorCode(), MESSAGE_CIRCUIT_OPEN,
@@ -153,6 +154,8 @@ public class EventPublisherService {
         String previousTopic = MDC.get(MdcKeys.TOPIC);
         boolean probeResolved = false;
         boolean claimAcquired = false;
+        boolean claimCompleted = false;
+        boolean delivered = false;
         boolean mdcUpdated = false;
 
         // Everything after permit acquisition is inside this try/finally: on any
@@ -194,9 +197,22 @@ public class EventPublisherService {
                     request.getEventType(), correlationId, request.getKey() != null);
 
             producerTemplate.sendBodyAndHeaders(KafkaProducerRoute.DIRECT_PUBLISH_URI, eventMessage, headers);
+            delivered = true;
 
-            idempotencyStore.complete(idempotencyKey);
-            publishingGuard.recordSuccess();
+            // Kafka has acknowledged the event. Bookkeeping must never turn a
+            // successful delivery into a failure: a client retry would then
+            // publish a duplicate and count a healthy delivery as a breaker
+            // failure. A failed complete() leaves the claim in progress, which
+            // fails closed (duplicates are worse than a temporary 409).
+            try {
+                idempotencyStore.complete(idempotencyKey);
+                claimCompleted = true;
+            } catch (RuntimeException completionFailure) {
+                LOG.error("event_publish_completion_failed eventType={} topic={} correlationId={} reason={}",
+                        request.getEventType(), targetTopic, correlationId,
+                        completionFailure.getMessage(), completionFailure);
+            }
+            publishingGuard.recordSuccess(permit.isProbe());
             probeResolved = true;
             long duration = System.currentTimeMillis() - startTime;
             LOG.info("event_publish_completed eventType={} topic={} correlationId={} durationMs={}",
@@ -207,9 +223,20 @@ public class EventPublisherService {
             long duration = System.currentTimeMillis() - startTime;
             String cause = ex instanceof CamelExecutionException && ex.getCause() != null
                     ? ex.getCause().getMessage() : ex.getMessage();
+            if (delivered) {
+                // Defensive: any post-delivery runtime failure still means the
+                // broker accepted the event.
+                publishingGuard.recordSuccess(permit.isProbe());
+                probeResolved = true;
+                LOG.error("event_publish_post_delivery_failed eventType={} topic={} correlationId={} "
+                                + "durationMs={} reason={}",
+                        request.getEventType(), targetTopic, correlationId, duration, cause, ex);
+                return PublishResponse.success(correlationId, targetTopic, request.getEventType(), duration);
+            }
             if (claimAcquired) {
-                idempotencyStore.release(idempotencyKey);
-                publishingGuard.recordFailure();
+                releaseClaim(idempotencyKey);
+                claimAcquired = false;
+                publishingGuard.recordFailure(permit.isProbe());
                 probeResolved = true;
                 LOG.error("event_publish_failed eventType={} topic={} correlationId={} durationMs={} reason={}",
                         request.getEventType(), targetTopic, correlationId, duration, cause, ex);
@@ -221,15 +248,28 @@ public class EventPublisherService {
             return PublishResponse.failure(correlationId, targetTopic, request.getEventType(),
                     PublishErrorCode.DELIVERY_FAILED, MESSAGE_DELIVERY_FAILED, duration);
         } finally {
+            if (claimAcquired && !delivered && !claimCompleted) {
+                // Covers Errors (for example OOM) that bypass the catch above.
+                releaseClaim(idempotencyKey);
+            }
             if (mdcUpdated) {
                 restoreMdc(MdcKeys.CORRELATION_ID, previousCorrelationId);
                 restoreMdc(MdcKeys.EVENT_TYPE, previousEventType);
                 restoreMdc(MdcKeys.TOPIC, previousTopic);
             }
             if (!probeResolved) {
-                publishingGuard.completeProbe();
+                publishingGuard.releaseProbe(permit.isProbe());
             }
             bulkhead.release();
+        }
+    }
+
+    private void releaseClaim(String idempotencyKey) {
+        try {
+            idempotencyStore.release(idempotencyKey);
+        } catch (RuntimeException releaseFailure) {
+            LOG.error("event_publish_claim_release_failed reason={}",
+                    releaseFailure.getMessage(), releaseFailure);
         }
     }
 

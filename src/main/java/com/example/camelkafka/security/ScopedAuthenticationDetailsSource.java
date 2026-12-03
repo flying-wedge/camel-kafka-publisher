@@ -45,7 +45,10 @@ public final class ScopedAuthenticationDetailsSource
      */
     @Override
     public WebAuthenticationDetails buildDetails(HttpServletRequest context) {
-        String uri = context.getRequestURI();
+        String uri = context.getServletPath();
+        if (uri == null || uri.isEmpty()) {
+            uri = context.getRequestURI();
+        }
         String scope = uri != null && uri.startsWith(API_PATH_PREFIX)
                 ? LoginAttemptService.SCOPE_API : LoginAttemptService.SCOPE_BROWSER;
         return new ScopedWebAuthenticationDetails(context, scope);

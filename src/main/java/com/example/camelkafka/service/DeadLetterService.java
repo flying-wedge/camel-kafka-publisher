@@ -51,6 +51,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -59,6 +60,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
@@ -69,16 +71,17 @@ import java.util.stream.Stream;
  * exchange is appended to an hourly append-only file instead of being dropped.
  * Files can be inspected and replayed through the admin API.</p>
  *
- * <p>All reads and writes share one lock and inspection streams lines rather
- * than loading whole files, and malformed lines are skipped. Replay snapshots
- * its candidates under the lock, performs Kafka I/O <em>without</em> holding
- * the lock, and then briefly re-acquires it to remove exactly the lines that
- * were actually published (a compare-and-swap style rewrite). Concurrent
- * appends therefore never block for the duration of a replay and are never
- * discarded by it. Payloads are stored as base64 for safe transport encoding
- * (base64 is <em>not</em> encryption); admin inspection applies a configurable
- * redaction/truncation policy while replay continues to use the original
- * stored payload.</p>
+ * <p>Writes and replay rewrites share one lock; inspection streams lines
+ * rather than loading whole files, and malformed lines are skipped. Replay is
+ * serialized so concurrent admin requests cannot publish the same entries
+ * twice, snapshots its candidates under the lock, performs Kafka I/O
+ * <em>without</em> holding the lock, and then briefly re-acquires it to remove
+ * exactly the lines that were actually published (a compare-and-swap style
+ * rewrite). Concurrent appends therefore never block for the duration of a
+ * replay and are never discarded by it. Payloads are stored as base64 for safe
+ * transport encoding (base64 is <em>not</em> encryption); admin inspection
+ * applies a configurable redaction/truncation policy while replay continues to
+ * use the original stored payload.</p>
  */
 @Service
 public class DeadLetterService {
@@ -96,19 +99,29 @@ public class DeadLetterService {
             DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
     private static final String FIELD_SEPARATOR = "\t";
     private static final int MAX_REPLAY = 1000;
+    private static final long MAX_LIST_BYTES = 8L * 1024 * 1024;
+    private static final long MAX_REPLAY_BYTES = 8L * 1024 * 1024;
     private static final int DEFAULT_MAX_PAYLOAD_CHARS = 512;
     private static final int DEFAULT_RETENTION_DAYS = 7;
     private static final String DEFAULT_PAYLOAD_EXPOSURE = "truncate";
     private static final String REDACTED_BODY = "[REDACTED]";
+    private static final long PRUNE_INTERVAL_MS = 60_000L;
+    private static final long REPLAY_BUDGET_MS = 30_000L;
+    private static final int MAX_REPLAY_ATTEMPTS = 3;
+    private static final long REPLAY_COOLDOWN_MS = 300_000L;
+    private static final int MAX_TRACKED_REPLAY_FAILURES = 1_000;
 
     private final DeadLetterProperties properties;
     private final ProducerTemplate producerTemplate;
     private final Counter fallbackCounter;
     private final Counter lostCounter;
     private final Object fileLock = new Object();
+    private final Object replayLock = new Object();
     private final PayloadExposure payloadExposure;
     private final int maxPayloadChars;
     private final int retentionDays;
+    private volatile long lastPruneAt;
+    private final Map<String, ReplayFailure> replayFailures = new HashMap<>();
 
     /**
      * Creates the fallback service with the secure default exposure policy.
@@ -170,7 +183,11 @@ public class DeadLetterService {
      */
     public void sendToDlq(Exchange exchange) {
         try {
-            producerTemplate.send(KafkaProducerRoute.DIRECT_DLQ_URI, exchange.copy());
+            Exchange failed = exchange.copy();
+            // Never let a stale producer override route the DLQ copy back to
+            // the original destination.
+            failed.getIn().removeHeader(KafkaConstants.OVERRIDE_TOPIC);
+            producerTemplate.send(KafkaProducerRoute.DIRECT_DLQ_URI, failed);
         } catch (RuntimeException ex) {
             LOG.error("dlq_route_dispatch_failed correlationId={} reason={}",
                     correlation(exchange), ex.getMessage(), ex);
@@ -201,15 +218,31 @@ public class DeadLetterService {
             synchronized (fileLock) {
                 Files.writeString(file, line + System.lineSeparator(), StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-                prune(directory);
             }
             fallbackCounter.increment();
             LOG.warn("dlq_fallback_stored correlationId={} file={}", correlation(exchange), file);
+            pruneIfDue(directory);
             return true;
         } catch (IOException | RuntimeException ex) {
             lostCounter.increment();
             LOG.error("dlq_fallback_failed correlationId={} reason={}", correlation(exchange), ex.getMessage(), ex);
             return false;
+        }
+    }
+
+    private void pruneIfDue(Path directory) {
+        long now = System.currentTimeMillis();
+        if (now - lastPruneAt < PRUNE_INTERVAL_MS) {
+            return;
+        }
+        lastPruneAt = now;
+        try {
+            synchronized (fileLock) {
+                prune(directory);
+            }
+        } catch (IOException | RuntimeException ex) {
+            // A failed cleanup must not mark an already-persisted entry lost.
+            LOG.warn("dlq_prune_failed directory={} reason={}", directory, ex.getMessage());
         }
     }
 
@@ -226,30 +259,33 @@ public class DeadLetterService {
     public List<DlqEntry> list(int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_REPLAY));
         List<DlqEntry> entries = new ArrayList<>();
-        synchronized (fileLock) {
-            for (Path file : fallbackFiles()) {
-                Deque<DlqEntry> tail = new ArrayDeque<>(Math.min(capped, 64));
-                try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
-                    Iterator<String> iterator = lines.iterator();
-                    while (iterator.hasNext()) {
-                        DlqEntry entry = parse(iterator.next(), file);
-                        if (entry != null) {
-                            tail.addLast(entry);
-                            if (tail.size() > capped) {
-                                tail.removeFirst();
-                            }
+        // Files are append-only and parse() drops a partially written trailing
+        // line, so inspection can stream without holding the write lock.
+        long bytes = 0;
+        for (Path file : fallbackFiles()) {
+            Deque<DlqEntry> tail = new ArrayDeque<>(Math.min(capped, 64));
+            try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
+                Iterator<String> iterator = lines.iterator();
+                while (iterator.hasNext() && bytes < MAX_LIST_BYTES) {
+                    String line = iterator.next();
+                    bytes += line.length() + 1L;
+                    DlqEntry entry = parse(line, file);
+                    if (entry != null) {
+                        tail.addLast(entry);
+                        if (tail.size() > capped) {
+                            tail.removeFirst();
                         }
                     }
-                } catch (IOException | UncheckedIOException ex) {
-                    LOG.warn("dlq_list_failed file={} reason={}", file, ex.getMessage());
                 }
-                Iterator<DlqEntry> newestFirst = tail.descendingIterator();
-                while (newestFirst.hasNext() && entries.size() < capped) {
-                    entries.add(expose(newestFirst.next()));
-                }
-                if (entries.size() >= capped) {
-                    break;
-                }
+            } catch (IOException | UncheckedIOException ex) {
+                LOG.warn("dlq_list_failed file={} reason={}", file, ex.getMessage());
+            }
+            Iterator<DlqEntry> newestFirst = tail.descendingIterator();
+            while (newestFirst.hasNext() && entries.size() < capped) {
+                entries.add(expose(newestFirst.next()));
+            }
+            if (entries.size() >= capped) {
+                break;
             }
         }
         return entries;
@@ -270,7 +306,16 @@ public class DeadLetterService {
      * @return number of entries replayed
      */
     public int replay(int limit) {
+        // Serializing replay prevents two concurrent admin requests from
+        // snapshotting and publishing the same entries twice.
+        synchronized (replayLock) {
+            return replayLocked(limit);
+        }
+    }
+
+    private int replayLocked(int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_REPLAY));
+        long deadline = System.currentTimeMillis() + REPLAY_BUDGET_MS;
         List<ReplayCandidate> candidates;
         synchronized (fileLock) {
             candidates = snapshot(capped);
@@ -279,12 +324,18 @@ public class DeadLetterService {
         Map<Path, List<String>> replayedLines = new HashMap<>();
         int replayed = 0;
         for (ReplayCandidate candidate : candidates) {
+            if (System.currentTimeMillis() > deadline) {
+                LOG.warn("dlq_replay_budget_exhausted processed={}", replayed);
+                break;
+            }
             try {
                 publish(candidate.entry());
                 replayed++;
+                replayFailures.remove(fingerprint(candidate.line()));
                 replayedLines.computeIfAbsent(candidate.file(), ignored -> new ArrayList<>())
                         .add(candidate.line());
             } catch (RuntimeException ex) {
+                recordReplayFailure(candidate.line());
                 LOG.warn("dlq_replay_failed correlationId={} reason={}",
                         candidate.entry().getCorrelationId(), ex.getMessage());
             }
@@ -300,13 +351,19 @@ public class DeadLetterService {
 
     private List<ReplayCandidate> snapshot(int cap) {
         List<ReplayCandidate> candidates = new ArrayList<>();
-        for (Path file : fallbackFiles()) {
+        // Drain oldest files first; otherwise a permanently failing head batch
+        // can keep consuming the replay budget and starve older entries.
+        List<Path> files = new ArrayList<>(fallbackFiles());
+        Collections.reverse(files);
+        long bytes = 0;
+        for (Path file : files) {
             try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
                 Iterator<String> iterator = lines.iterator();
-                while (iterator.hasNext() && candidates.size() < cap) {
+                while (iterator.hasNext() && candidates.size() < cap && bytes < MAX_REPLAY_BYTES) {
                     String line = iterator.next();
+                    bytes += line.length() + 1L;
                     DlqEntry entry = parse(line, file);
-                    if (entry != null) {
+                    if (entry != null && isReplayable(line)) {
                         candidates.add(new ReplayCandidate(file, line, entry));
                     }
                 }
@@ -395,6 +452,9 @@ public class DeadLetterService {
         if (entry.getEventType() != null) {
             headers.put(KafkaProducerRoute.HEADER_EVENT_TYPE, entry.getEventType());
         }
+        if (entry.getPartitionKey() != null && !entry.getPartitionKey().isBlank()) {
+            headers.put(KafkaConstants.KEY, entry.getPartitionKey());
+        }
         headers.put(EventHeaders.REPLAY_MARKER, Boolean.TRUE);
         producerTemplate.sendBodyAndHeaders(KafkaProducerRoute.DIRECT_PUBLISH_URI, entry.getBody(), headers);
     }
@@ -403,6 +463,7 @@ public class DeadLetterService {
         String correlationId = correlation(exchange);
         String topic = exchange.getIn().getHeader(KafkaConstants.TOPIC, String.class);
         String eventType = exchange.getIn().getHeader(KafkaProducerRoute.HEADER_EVENT_TYPE, String.class);
+        String partitionKey = exchange.getIn().getHeader(KafkaConstants.KEY, String.class);
         String body = exchange.getIn().getBody(String.class);
         String encodedBody = Base64.getEncoder().encodeToString(
                 (body == null ? "" : body).getBytes(StandardCharsets.UTF_8));
@@ -413,11 +474,14 @@ public class DeadLetterService {
                 SensitiveDataSanitizer.sanitize(topic),
                 SensitiveDataSanitizer.sanitize(eventType),
                 SensitiveDataSanitizer.sanitize(reason),
-                encodedBody);
+                encodedBody,
+                partitionKey == null ? "" : SensitiveDataSanitizer.sanitize(partitionKey));
     }
 
     private DlqEntry parse(String line, Path file) {
-        String[] fields = line.split(FIELD_SEPARATOR, 6);
+        // Seven fields means the record carries the original partition key.
+        // Older six-field records remain readable (key is simply absent).
+        String[] fields = line.split(FIELD_SEPARATOR, 7);
         if (fields.length < 6) {
             return null;
         }
@@ -435,8 +499,9 @@ public class DeadLetterService {
             LOG.warn("dlq_malformed_line file={} reason=payload", fileName(file));
             return null;
         }
+        String partitionKey = fields.length == 7 && !fields[6].isBlank() ? fields[6] : null;
         return new DlqEntry(fileName(file), timestamp,
-                fields[1], fields[2], fields[3], fields[4], body);
+                fields[1], fields[2], fields[3], fields[4], body, partitionKey);
     }
 
     private DlqEntry expose(DlqEntry entry) {
@@ -451,7 +516,8 @@ public class DeadLetterService {
             return entry;
         }
         return new DlqEntry(entry.getFile(), entry.getTimestamp(), entry.getCorrelationId(),
-                entry.getTopic(), entry.getEventType(), entry.getReason(), exposed);
+                entry.getTopic(), entry.getEventType(), entry.getReason(), exposed,
+                entry.getPartitionKey());
     }
 
     private List<Path> fallbackFiles() {
@@ -470,6 +536,12 @@ public class DeadLetterService {
     }
 
     private void prune(Path directory) throws IOException {
+        try (DirectoryStream<Path> stale = Files.newDirectoryStream(directory, "dlq-replay-*.tmp")) {
+            for (Path path : stale) {
+                Files.deleteIfExists(path);
+                LOG.warn("dlq_replay_temp_pruned file={}", fileName(path));
+            }
+        }
         Map<String, List<Path>> byDay = new TreeMap<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "dlq-*.jsonl")) {
             for (Path path : stream) {
@@ -531,6 +603,41 @@ public class DeadLetterService {
         REDACT
     }
 
+    private boolean isReplayable(String line) {
+        ReplayFailure failure = replayFailures.get(fingerprint(line));
+        if (failure == null) {
+            return true;
+        }
+        if (System.currentTimeMillis() - failure.lastAttempt() >= REPLAY_COOLDOWN_MS) {
+            replayFailures.remove(fingerprint(line));
+            return true;
+        }
+        if (failure.attempts() >= MAX_REPLAY_ATTEMPTS) {
+            LOG.debug("dlq_replay_quarantined attempts={} cooldownMs={}",
+                    failure.attempts(), REPLAY_COOLDOWN_MS);
+            return false;
+        }
+        return true;
+    }
+
+    private void recordReplayFailure(String line) {
+        long now = System.currentTimeMillis();
+        String fingerprint = fingerprint(line);
+        ReplayFailure failure = replayFailures.get(fingerprint);
+        int attempts = failure == null ? 1 : failure.attempts() + 1;
+        replayFailures.put(fingerprint, new ReplayFailure(attempts, now));
+        if (replayFailures.size() > MAX_TRACKED_REPLAY_FAILURES) {
+            replayFailures.entrySet().removeIf(entry -> now - entry.getValue().lastAttempt() >= REPLAY_COOLDOWN_MS);
+        }
+    }
+
+    private static String fingerprint(String line) {
+        return UUID.nameUUIDFromBytes(line.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private record ReplayFailure(int attempts, long lastAttempt) {
+    }
+
     private record ReplayCandidate(Path file, String line, DlqEntry entry) {
     }
 
@@ -546,9 +653,10 @@ public class DeadLetterService {
         private final String eventType;
         private final String reason;
         private final String body;
+        private final String partitionKey;
 
         /**
-         * Creates an entry.
+         * Creates an entry without a retained partition key.
          *
          * @param file fallback file name
          * @param timestamp persistence timestamp
@@ -560,6 +668,23 @@ public class DeadLetterService {
          */
         public DlqEntry(String file, long timestamp, String correlationId, String topic,
                         String eventType, String reason, String body) {
+            this(file, timestamp, correlationId, topic, eventType, reason, body, null);
+        }
+
+        /**
+         * Creates an entry.
+         *
+         * @param file fallback file name
+         * @param timestamp persistence timestamp
+         * @param correlationId correlation identifier
+         * @param topic original topic
+         * @param eventType event type
+         * @param reason failure reason
+         * @param body original payload
+         * @param partitionKey original Kafka partition key, or {@code null}
+         */
+        public DlqEntry(String file, long timestamp, String correlationId, String topic,
+                        String eventType, String reason, String body, String partitionKey) {
             this.file = file;
             this.timestamp = timestamp;
             this.correlationId = correlationId;
@@ -567,6 +692,7 @@ public class DeadLetterService {
             this.eventType = eventType;
             this.reason = reason;
             this.body = body;
+            this.partitionKey = partitionKey;
         }
 
         /**
@@ -630,6 +756,15 @@ public class DeadLetterService {
          */
         public String getBody() {
             return body;
+        }
+
+        /**
+         * Returns the original Kafka partition key.
+         *
+         * @return partition key, or {@code null} for legacy entries
+         */
+        public String getPartitionKey() {
+            return partitionKey;
         }
     }
 }

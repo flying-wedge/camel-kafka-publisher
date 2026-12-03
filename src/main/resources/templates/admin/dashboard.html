@@ -1,24 +1,62 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<html xmlns:th="http://www.thymeleaf.org" lang="en" class="no-js">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#141311">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="application-name" content="Apache Camel Kafka Middleware">
+    <meta name="description" content="Admin observability console for the Apache Camel Kafka middleware: KPIs, latency, throughput, runtime health, charts and an event publisher.">
+    <meta name="robots" content="noindex, nofollow, noarchive">
+    <meta name="author" content="Apache Camel Kafka Middleware">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Apache Camel Kafka Middleware">
+    <meta property="og:title" content="Admin Dashboard - Apache Camel Kafka Middleware">
+    <meta property="og:description" content="Live KPIs, latency, throughput, runtime health and an event publisher console for the Apache Camel Kafka middleware.">
+    <meta property="og:url" th:content="${canonicalUrl}">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Admin Dashboard - Apache Camel Kafka Middleware">
+    <meta name="twitter:description" content="Live KPIs, latency, throughput, runtime health and an event publisher console for the Apache Camel Kafka middleware.">
+    <link rel="canonical" th:href="${canonicalUrl}">
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+    <link rel="manifest" th:href="@{/site.webmanifest}">
+    <link rel="apple-touch-icon" th:href="@{/favicon.svg}">
+    <link rel="alternate" type="text/plain" th:href="@{/llms.txt}" title="LLM-friendly site summary">
     <meta name="_csrf" th:content="${_csrf.token}">
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <title>Admin Dashboard - Apache Camel Kafka Middleware</title>
-    <!-- Chart.js is bundled locally to avoid a CDN dependency. -->
-    <script src="/js/chart.umd.min.js"></script>
-    <link rel="stylesheet" href="/css/dashboard.css">
+    <script th:attr="nonce=${cspNonce}">document.documentElement.classList.remove('no-js');</script>
+    <script type="application/ld+json" th:inline="text" th:attr="nonce=${cspNonce}">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "Apache Camel Kafka Middleware Admin Console",
+  "url": "[[${canonicalUrl}]]",
+  "description": "Live KPIs, latency, throughput, runtime health and an event publisher console for the Apache Camel Kafka middleware.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Any",
+  "softwareVersion": "[[${appVersion}]]",
+  "isAccessibleForFree": true,
+  "license": "https://www.apache.org/licenses/LICENSE-2.0"
+}
+    </script>
+    <!-- Chart.js is bundled locally to avoid a CDN dependency. Deferred so it cannot block first paint. -->
+    <script defer th:src="@{/js/chart.umd.min.js}"></script>
+    <link rel="stylesheet" th:href="@{/css/dashboard.css}">
 </head>
 <body>
 
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
     <header>
         <div class="brand">
-            <div class="icon">🐪 ➔ ⚡</div>
-            <div>
+            <span class="brand-mark" aria-hidden="true">CK</span>
+            <div class="brand-copy">
                 <h1>Apache Camel Kafka Middleware</h1>
+                <span>Admin Observability Console</span>
             </div>
-            <span>Admin Observability Console</span>
         </div>
         <div class="header-actions">
             <div class="user-tag">
@@ -32,23 +70,31 @@
         </div>
     </header>
 
-    <main>
+    <main id="main-content" tabindex="-1">
+        <noscript>
+            <div class="noscript-banner">
+                Live metrics, charts and the publisher console require JavaScript. Runtime data remains available through the JSON endpoints linked under Component Health.
+            </div>
+        </noscript>
         <div class="controls-bar">
             <div class="status-indicator">
-                <span class="pulse-dot"></span>
-                <span>Camel Context: <strong class="status-running">RUNNING</strong></span>
-                <span class="separator">•</span>
+                <span class="pulse-dot" id="statusPulse" aria-hidden="true"></span>
+                <span>Camel Context: <strong id="camelStatusTop" class="status-not-started">CHECKING</strong></span>
+                <span class="separator" aria-hidden="true">•</span>
                 <span>Target Kafka Brokers: <code th:text="${kafkaBrokers}">localhost:9092</code></span>
-                <span class="separator">•</span>
+                <span class="separator" aria-hidden="true">•</span>
                 <span>Default Topic: <code th:text="${defaultTopic}">events.general</code></span>
             </div>
-            <div class="toolbar">
+            <div class="toolbar js-only">
                 <label class="refresh-label">
-                    <input type="checkbox" id="autoRefreshCheckbox" checked> Auto-refresh (<span th:text="${refreshIntervalMs / 1000.0}">3</span>s)
+                    <input type="checkbox" id="autoRefreshCheckbox" checked> Auto-refresh (<span th:text="${refreshIntervalMs % 1000 == 0 ? refreshIntervalMs / 1000 : refreshIntervalMs / 1000.0}">3</span>s)
                 </label>
-                <button class="btn btn-outline" type="button" id="refreshBtn">🔄 Refresh Now</button>
-                <button class="btn btn-danger" type="button" id="resetBtn" th:if="${allowMetricsReset}">🗑️ Reset Counters</button>
+                <button class="btn btn-outline" type="button" id="refreshBtn">Refresh Now</button>
+                <button class="btn btn-danger" type="button" id="resetBtn" th:if="${allowMetricsReset}">Reset Counters</button>
             </div>
+            <p id="refreshStatus" class="refresh-status"></p>
+            <p id="refreshAlert" class="sr-only" role="alert" aria-live="assertive"></p>
+            <p id="actionStatus" class="sr-only" role="status" aria-live="polite"></p>
         </div>
 
         <!-- KPI Cards Grid -->
@@ -56,7 +102,7 @@
             <div class="card">
                 <div class="kpi-title">
                     <span>Total Processed</span>
-                    <span>📊</span>
+                    <span class="kpi-index" aria-hidden="true">01</span>
                 </div>
                 <div class="kpi-value" id="kpiTotalProcessed" th:text="${metrics != null ? metrics.totalProcessed : 0}">0</div>
                 <div class="kpi-subtext">
@@ -68,7 +114,7 @@
             <div class="card">
                 <div class="kpi-title">
                     <span>Succeeded Deliveries</span>
-                    <span>✅</span>
+                    <span class="kpi-index" aria-hidden="true">02</span>
                 </div>
                 <div class="kpi-value text-success" id="kpiTotalSucceeded" th:text="${metrics != null ? metrics.totalSucceeded : 0}">0</div>
                 <div class="kpi-subtext">
@@ -80,7 +126,7 @@
             <div class="card">
                 <div class="kpi-title">
                     <span>Failed Deliveries</span>
-                    <span>⚠️</span>
+                    <span class="kpi-index" aria-hidden="true">03</span>
                 </div>
                 <div class="kpi-value text-danger" id="kpiTotalFailed" th:text="${metrics != null ? metrics.totalFailed : 0}">0</div>
                 <div class="kpi-subtext">
@@ -92,7 +138,7 @@
             <div class="card">
                 <div class="kpi-title">
                     <span>Average Latency</span>
-                    <span>⚡</span>
+                    <span class="kpi-index" aria-hidden="true">04</span>
                 </div>
                 <div class="kpi-value text-info" id="kpiAvgLatency" th:text="${metrics != null ? metrics.averageLatencyMs + ' ms' : '0.0 ms'}">0.0 ms</div>
                 <div class="kpi-subtext">
@@ -107,7 +153,7 @@
 
         <!-- Runtime & Observability -->
         <div class="section-heading">
-            <span>Runtime &amp; Observability</span>
+            <h2>Runtime &amp; Observability</h2>
             <small id="obsTimestamp">Live JVM, HTTP and component telemetry</small>
         </div>
 
@@ -159,13 +205,14 @@
                 <h2 class="card-title">Component Health</h2>
                 <span class="section-note">Snapshot: <span id="obsEnvironment">-</span></span>
             </div>
-            <div class="table-responsive table-scroll">
+            <div class="table-responsive table-scroll" tabindex="0" role="region" aria-label="Component health table">
                 <table>
+                    <caption class="sr-only">Component health and status details</caption>
                     <thead>
                         <tr>
-                            <th>Component</th>
-                            <th>Status</th>
-                            <th>Detail</th>
+                            <th scope="col">Component</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Detail</th>
                         </tr>
                     </thead>
                     <tbody id="obsComponentsBody">
@@ -179,30 +226,30 @@
                 <!-- Actuator/Prometheus live on the separate management port
                      (8081) and are deliberately not routed by the public
                      ingress. Link only to application-port equivalents. -->
-                <a href="/api/v1/observability/health" target="_blank" rel="noopener">Health JSON</a>
-                <a href="/admin/api/metrics" target="_blank" rel="noopener">Metrics JSON</a>
-                <a href="/admin/api/observability" target="_blank" rel="noopener">Observability JSON</a>
+                <a th:href="@{/api/v1/observability/health}" target="_blank" rel="noopener noreferrer">Health JSON</a>
+                <a th:href="@{/admin/api/metrics}" target="_blank" rel="noopener noreferrer">Metrics JSON</a>
+                <a th:href="@{/admin/api/observability}" target="_blank" rel="noopener noreferrer">Observability JSON</a>
             </div>
         </div>
 
         <!-- Charts Grid -->
         <div class="charts-grid">
             <div class="card chart-card">
-                <div class="chart-header">
-                    <span>Events by Type Distribution</span>
-                </div>
+                <h3 class="chart-header" id="eventsByTypeTitle">Events by Type Distribution</h3>
                 <div class="chart-container">
-                    <canvas id="eventsByTypeChart"></canvas>
+                    <canvas id="eventsByTypeChart" role="img" aria-labelledby="eventsByTypeTitle" aria-describedby="eventsByTypeSummary">Events by type chart</canvas>
                 </div>
+                <p id="eventsByTypeFallback" class="chart-fallback" hidden>Charts unavailable.</p>
+                <p id="eventsByTypeSummary" class="chart-summary">No event type data yet.</p>
             </div>
 
             <div class="card chart-card">
-                <div class="chart-header">
-                    <span>Traffic by Kafka Topic</span>
-                </div>
+                <h3 class="chart-header" id="eventsByTopicTitle">Traffic by Kafka Topic</h3>
                 <div class="chart-container">
-                    <canvas id="eventsByTopicChart"></canvas>
+                    <canvas id="eventsByTopicChart" role="img" aria-labelledby="eventsByTopicTitle" aria-describedby="eventsByTopicSummary">Traffic by Kafka topic chart</canvas>
                 </div>
+                <p id="eventsByTopicFallback" class="chart-fallback" hidden>Charts unavailable.</p>
+                <p id="eventsByTopicSummary" class="chart-summary">No topic data yet.</p>
             </div>
         </div>
 
@@ -216,31 +263,37 @@
                 </p>
 
                 <div class="quick-templates">
-                    <span class="template-pill" role="button" tabindex="0" data-template="ORDER_CREATED">Order Created</span>
-                    <span class="template-pill" role="button" tabindex="0" data-template="PAYMENT_PROCESSED">Payment Done</span>
-                    <span class="template-pill" role="button" tabindex="0" data-template="USER_SIGNUP">User Signup</span>
-                    <span class="template-pill" role="button" tabindex="0" data-template="INVENTORY_ALERT">Inventory</span>
+                    <button type="button" class="template-pill" data-template="ORDER_CREATED">Order Created</button>
+                    <button type="button" class="template-pill" data-template="PAYMENT_PROCESSED">Payment Done</button>
+                    <button type="button" class="template-pill" data-template="USER_SIGNUP">User Signup</button>
+                    <button type="button" class="template-pill" data-template="INVENTORY_ALERT">Inventory</button>
                 </div>
 
-                <form id="publishForm">
+                <noscript>
+                    <p class="card-subtitle">The publisher console requires JavaScript. Use the publishing API or the JSON endpoints instead.</p>
+                </noscript>
+                <form id="publishForm" class="js-only">
                     <div class="form-group">
                         <label for="pubEventType">Event Type *</label>
-                        <input type="text" id="pubEventType" required value="ORDER_CREATED" placeholder="e.g. ORDER_CREATED">
+                        <input type="text" id="pubEventType" name="eventType" required value="ORDER_CREATED" placeholder="e.g. ORDER_CREATED"
+                               autocapitalize="none" autocorrect="off" spellcheck="false">
                     </div>
 
                     <div class="form-group">
                         <label for="pubTopic">Destination Kafka Topic</label>
-                        <input type="text" id="pubTopic" placeholder="events.general (blank for default)">
+                        <input type="text" id="pubTopic" name="topic" placeholder="events.general (blank for default)"
+                               autocapitalize="none" autocorrect="off" spellcheck="false">
                     </div>
 
                     <div class="form-group">
                         <label for="pubKey">Partition Key</label>
-                        <input type="text" id="pubKey" placeholder="e.g. order-98745">
+                        <input type="text" id="pubKey" name="key" placeholder="e.g. order-98745"
+                               autocapitalize="none" autocorrect="off" spellcheck="false">
                     </div>
 
                     <div class="form-group">
                         <label for="pubPayload">Event JSON Payload *</label>
-                        <textarea id="pubPayload" required>{
+                        <textarea id="pubPayload" name="payload" required spellcheck="false" autocapitalize="none" autocorrect="off">{
   "orderId": "ORD-78901",
   "customerId": "CUST-102",
   "amount": 249.99,
@@ -250,11 +303,11 @@
                     </div>
 
                     <button type="submit" id="btnPublish" class="btn btn-primary btn-full">
-                        🚀 Publish via Camel to Kafka
+                        <span id="btnPublishLabel">Publish via Camel to Kafka</span>
                     </button>
                 </form>
 
-                <div id="publishAlert" class="publish-alert"></div>
+                <div id="publishAlert" class="publish-alert" role="status" aria-live="polite"></div>
             </div>
 
             <!-- Message History Log -->
@@ -264,25 +317,26 @@
                         <h2 class="card-title card-title-lg">Processed Messages Activity Log</h2>
                         <span class="section-note">Real-time stream of messages processed through Camel</span>
                     </div>
-                    <span id="logCountBadge" class="log-count">0 events</span>
+                    <span id="logCountBadge" class="log-count" th:text="${metrics != null and metrics.recentMessages != null ? #lists.size(metrics.recentMessages) : 0} + ' events'">0 events</span>
                 </div>
 
-                <div class="table-responsive">
+                <div class="table-responsive" tabindex="0" role="region" aria-label="Message activity table">
                     <table>
+                        <caption class="sr-only">Recent messages processed through the Camel route</caption>
                         <thead>
                             <tr>
-                                <th>Timestamp</th>
-                                <th>Status</th>
-                                <th>Event Type</th>
-                                <th>Topic</th>
-                                <th>Key</th>
-                                <th>Latency</th>
-                                <th>Correlation ID</th>
+                                <th scope="col">Timestamp</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Event Type</th>
+                                <th scope="col">Topic</th>
+                                <th scope="col">Key</th>
+                                <th scope="col">Latency</th>
+                                <th scope="col">Correlation ID</th>
                             </tr>
                         </thead>
                         <tbody id="messageTableBody">
                             <tr th:if="${metrics != null and metrics.recentMessages != null}" th:each="msg : ${metrics.recentMessages}">
-                                <td th:text="${msg.timestamp}">2026-11-27T19:00:00Z</td>
+                                <td><time th:datetime="${msg.timestamp}" th:text="${msg.timestamp}">2026-11-27T19:00:00Z</time></td>
                                 <td>
                                     <span th:class="'badge-status ' + (${msg.status} == 'SUCCESS' ? 'badge-success' : 'badge-failed')"
                                           th:text="${msg.status}">SUCCESS</span>
@@ -291,7 +345,7 @@
                                 <td th:text="${msg.topic}">events.general</td>
                                 <td th:text="${msg.partitionKey != null ? msg.partitionKey : '-'}">-</td>
                                 <td th:text="${msg.durationMs} + ' ms'">4 ms</td>
-                                <td class="mono-text" th:text="${#strings.abbreviate(msg.correlationId, 18)}">abc-123</td>
+                                <td class="mono-text correlation-cell" th:title="${msg.correlationId}" th:text="${msg.correlationId}">abc-123</td>
                             </tr>
                             <tr th:if="${metrics == null or metrics.recentMessages == null or #lists.isEmpty(metrics.recentMessages)}" id="noEventsRow">
                                 <td colspan="7" class="empty-cell empty-cell-lg">
@@ -306,86 +360,239 @@
     </main>
 
     <footer>
-        Apache Camel Kafka Middleware • Spring Boot 4.2.0 • Apache Camel 4.23.0 • Secured Admin Management Console
+        Apache Camel Kafka Middleware • Spring Boot 4 • Apache Camel 4 • <span th:text="${appVersion}">1.0.0-SNAPSHOT</span> • Secured Admin Management Console
     </footer>
 
     <script th:inline="javascript" th:attr="nonce=${cspNonce}">
-        const refreshIntervalMs = /*[[${refreshIntervalMs}]]*/ 3000;
+        const refreshIntervalMs = Math.max(1000, Number(/*[[${refreshIntervalMs}]]*/ 3000) || 3000);
+        const chartPalette = ['#e06a4a', '#7fb3d5', '#7cc49a', '#d9a55f', '#b79ad9',
+            '#a8b87a', '#d98a9c', '#82b8bf', '#c9a26f', '#9aa0d0'];
         const csrfToken = document.querySelector('meta[name="_csrf"]')?.content || '';
         const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.content || 'X-CSRF-TOKEN';
+        const urls = {
+            metrics: /*[[@{/admin/api/metrics}]]*/ '/admin/api/metrics',
+            observability: /*[[@{/admin/api/observability}]]*/ '/admin/api/observability',
+            publish: /*[[@{/admin/api/publish}]]*/ '/admin/api/publish',
+            reset: /*[[@{/admin/api/metrics/reset}]]*/ '/admin/api/metrics/reset',
+            login: /*[[@{/login}]]*/ '/login'
+        };
         let typeChart = null;
         let topicChart = null;
+        let pollTimer = null;
+        let generation = 0;
+        let refreshPromise = null;
+        let lastMessagesSignature = null;
+        let lastComponentsSignature = null;
+        let lastTypeChartSignature = null;
+        let lastTopicChartSignature = null;
+        let resetArmed = false;
+        let resetTimer = null;
 
         function initCharts() {
-            const ctxType = document.getElementById('eventsByTypeChart').getContext('2d');
-            typeChart = new Chart(ctxType, {
-                type: 'doughnut',
-                data: {
-                    labels: ['No Data'],
-                    datasets: [{ data: [1], backgroundColor: ['#374151'], borderWidth: 0 }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { position: 'bottom', labels: { color: '#9ca3af', boxWidth: 12 } } }
+            try {
+                const typeCanvas = document.getElementById('eventsByTypeChart');
+                const topicCanvas = document.getElementById('eventsByTopicChart');
+                if (typeof Chart === 'undefined' || !typeCanvas || !topicCanvas) {
+                    throw new Error('Chart.js unavailable');
                 }
-            });
-
-            const ctxTopic = document.getElementById('eventsByTopicChart').getContext('2d');
-            topicChart = new Chart(ctxTopic, {
-                type: 'bar',
-                data: {
-                    labels: [],
-                    datasets: [{ label: 'Message Count', data: [], backgroundColor: '#3b82f6', borderRadius: 4 }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        x: { ticks: { color: '#9ca3af' }, grid: { display: false } },
-                        y: { ticks: { color: '#9ca3af', precision: 0 }, grid: { color: '#374151' } }
+                const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const animation = reduceMotion ? false : { duration: 300 };
+                typeChart = new Chart(typeCanvas.getContext('2d'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['No Data'],
+                        datasets: [{ data: [1], backgroundColor: ['#3b3730'], borderWidth: 0 }]
                     },
-                    plugins: { legend: { display: false } }
-                }
-            });
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: animation,
+                        plugins: { legend: { position: 'bottom', labels: { color: '#a49c8d', boxWidth: 12 } } }
+                    }
+                });
+                topicChart = new Chart(topicCanvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: [],
+                        datasets: [{ label: 'Message Count', data: [], backgroundColor: '#e06a4a', borderRadius: 0 }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: animation,
+                        scales: {
+                            x: { ticks: { color: '#a49c8d' }, grid: { display: false } },
+                            y: { ticks: { color: '#a49c8d', precision: 0 }, grid: { color: '#3b3730' } }
+                        },
+                        plugins: { legend: { display: false } }
+                    }
+                });
+                setChartFallbackVisible('eventsByTypeFallback', false);
+                setChartFallbackVisible('eventsByTopicFallback', false);
+            } catch (err) {
+                console.warn('Charts are unavailable; dashboard data continues to update.', err);
+                typeChart = null;
+                topicChart = null;
+                setChartFallback('eventsByTypeSummary', 'Charts unavailable.');
+                setChartFallback('eventsByTopicSummary', 'Charts unavailable.');
+                setChartFallbackVisible('eventsByTypeFallback', true);
+                setChartFallbackVisible('eventsByTopicFallback', true);
+            }
+        }
+
+        function setChartFallbackVisible(id, visible) {
+            const element = document.getElementById(id);
+            if (element) {
+                element.hidden = !visible;
+            }
+        }
+
+        function setChartFallback(id, message) {
+            const element = document.getElementById(id);
+            if (element) {
+                element.textContent = message;
+            }
         }
 
         function csrfHeaders(extra) {
-            const headers = Object.assign({}, extra || {});
+            const headers = Object.assign({ Accept: 'application/json' }, extra || {});
             if (csrfToken) {
                 headers[csrfHeader] = csrfToken;
             }
             return headers;
         }
 
-        async function fetchMetrics() {
+        function isAuthFailure(response) {
+            const contentType = response.headers.get('content-type') || '';
+            // A 403 can mean CSRF expiry or a disabled action; keep the page
+            // and show the server's safe detail instead of discarding context.
+            return response.status === 401
+                || (response.redirected && !contentType.includes('application/json'));
+        }
+
+        async function fetchJson(url, options) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 8000);
             try {
-                const response = await fetch('/admin/api/metrics', { credentials: 'same-origin' });
-                if (!response.ok) {
-                    if (response.status === 401 || response.status === 403) {
-                        window.location.href = '/login';
-                    }
-                    return;
+                const response = await fetch(url, Object.assign({
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    signal: controller.signal
+                }, options || {}));
+                if (isAuthFailure(response)) {
+                    window.location.assign(urls.login);
+                    return { authFailed: true };
                 }
-                updateDashboard(await response.json());
+                const text = await response.text();
+                let data = null;
+                if (text) {
+                    try {
+                        data = JSON.parse(text);
+                    } catch (parseError) {
+                        data = null;
+                    }
+                }
+                if (!response.ok) {
+                    return { error: true, status: response.status, data: data, body: text };
+                }
+                if (data === null) {
+                    return { error: true, status: response.status, body: text };
+                }
+                return { data: data };
             } catch (err) {
-                console.error("Failed to fetch admin metrics", err);
+                return {
+                    error: true,
+                    message: err && err.name === 'AbortError' ? 'Request timed out' : (err && err.message) || 'Network error'
+                };
+            } finally {
+                clearTimeout(timeout);
             }
         }
 
-        async function fetchObservability() {
-            try {
-                const response = await fetch('/admin/api/observability', { credentials: 'same-origin' });
-                if (!response.ok) {
-                    if (response.status === 401 || response.status === 403) {
-                        window.location.href = '/login';
-                    }
+        async function loadMetrics(token) {
+            const result = await fetchJson(urls.metrics);
+            if (result.authFailed) {
+                return 'auth';
+            }
+            if (token !== generation) {
+                return 'stale';
+            }
+            if (result.error || !result.data) {
+                console.error('Failed to fetch admin metrics', result);
+                return false;
+            }
+            updateDashboard(result.data);
+            return true;
+        }
+
+        async function loadObservability(token) {
+            const result = await fetchJson(urls.observability);
+            if (result.authFailed) {
+                return 'auth';
+            }
+            if (token !== generation) {
+                return 'stale';
+            }
+            if (result.error || !result.data) {
+                console.error('Failed to fetch observability snapshot', result);
+                return false;
+            }
+            updateObservability(result.data);
+            return true;
+        }
+
+        function refreshAll() {
+            // Coalesce overlapping polls triggered by the timer, visibility
+            // changes and user actions.
+            if (refreshPromise) {
+                return refreshPromise;
+            }
+            refreshPromise = (async () => {
+                const token = ++generation;
+                const results = await Promise.all([loadMetrics(token), loadObservability(token)]);
+                if (token !== generation || results.includes('auth')) {
                     return;
                 }
-                updateObservability(await response.json());
-            } catch (err) {
-                console.error("Failed to fetch observability snapshot", err);
+                setRefreshStatus(results.every(result => result === true));
+            })().finally(() => {
+                refreshPromise = null;
+            });
+            return refreshPromise;
+        }
+
+        function setRefreshStatus(success, message) {
+            const status = document.getElementById('refreshStatus');
+            if (!status) {
+                return;
             }
+            const autoRefresh = document.getElementById('autoRefreshCheckbox');
+            const retrying = Boolean(autoRefresh && autoRefresh.checked);
+            const text = message
+                ? message
+                : (success ? 'Updated ' + new Date().toLocaleTimeString()
+                    : 'Refresh failed' + (retrying ? ' — retrying…' : ''));
+            status.textContent = text;
+            status.dataset.state = success ? 'ok' : 'error';
+
+            const alert = document.getElementById('refreshAlert');
+            if (alert) {
+                alert.textContent = success ? ''
+                    : 'Dashboard refresh failed.' + (retrying ? ' Retrying automatically.' : ' Use Refresh Now to retry.');
+            }
+        }
+
+        function schedulePoll() {
+            clearTimeout(pollTimer);
+            const checkbox = document.getElementById('autoRefreshCheckbox');
+            if (!checkbox || !checkbox.checked) {
+                return;
+            }
+            pollTimer = setTimeout(async () => {
+                if (!document.hidden) {
+                    await refreshAll();
+                }
+                schedulePoll();
+            }, refreshIntervalMs);
         }
 
         function clearNode(node) {
@@ -435,13 +642,21 @@
             camelState.textContent = data.camelStatus || 'UNKNOWN';
             camelState.classList.toggle('status-started', (data.camelStatus || '').toLowerCase() === 'started');
             camelState.classList.toggle('status-not-started', (data.camelStatus || '').toLowerCase() !== 'started');
+            updateCamelStatus(data.camelStatus);
             document.getElementById('obsCamelRoutes').textContent = data.camelRoutes;
             document.getElementById('obsKafkaBrokers').textContent = data.kafkaBrokers || '-';
             document.getElementById('obsDefaultTopic').textContent = data.defaultTopic || '-';
             document.getElementById('obsGc').textContent = formatNumber(data.garbageCollections) + ' / ' + data.garbageCollectionTimeMs + ' ms';
             document.getElementById('obsJava').textContent = data.javaVersion || '-';
             document.getElementById('obsEnvironment').textContent = (data.environment || '-') + ' • ' + formatTime(data.timestamp);
-            document.getElementById('obsTimestamp').textContent = 'Live JVM, HTTP and component telemetry • v' + (data.version || '-');
+            document.getElementById('obsTimestamp').textContent =
+                'Updated ' + new Date().toLocaleTimeString() + ' • v' + (data.version || '-');
+
+            const signature = JSON.stringify(data.components || []);
+            if (signature === lastComponentsSignature) {
+                return;
+            }
+            lastComponentsSignature = signature;
 
             const tbody = document.getElementById('obsComponentsBody');
             const components = data.components || [];
@@ -462,6 +677,20 @@
                 cell(row, 'td', component.detail, 'mono-text');
                 tbody.appendChild(row);
             });
+        }
+
+        function updateCamelStatus(status) {
+            const started = (status || '').toLowerCase() === 'started';
+            const top = document.getElementById('camelStatusTop');
+            if (top) {
+                top.textContent = status || 'UNKNOWN';
+                top.classList.toggle('status-started', started);
+                top.classList.toggle('status-not-started', !started);
+            }
+            const dot = document.getElementById('statusPulse');
+            if (dot) {
+                dot.classList.toggle('pulse-error', !started);
+            }
         }
 
         function formatBytes(bytes) {
@@ -506,28 +735,57 @@
             document.getElementById('kpiP95Latency').textContent = data.p95LatencyMs;
             document.getElementById('kpiMaxLatency').textContent = data.maxLatencyMs;
 
-            const typeLabels = Object.keys(data.eventsByType || {});
-            const typeValues = Object.values(data.eventsByType || {});
-            if (typeLabels.length > 0) {
-                typeChart.data.labels = typeLabels;
-                typeChart.data.datasets[0].data = typeValues;
-                typeChart.data.datasets[0].backgroundColor = [
-                    '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#eab308'
-                ];
-            } else {
-                typeChart.data.labels = ['No events yet'];
-                typeChart.data.datasets[0].data = [1];
-                typeChart.data.datasets[0].backgroundColor = ['#374151'];
+            const typeCounts = data.eventsByType || {};
+            const typeEntries = Object.entries(typeCounts).sort((a, b) => b[1] - a[1]);
+            const topEntries = typeEntries.slice(0, 10);
+            const otherTotal = typeEntries.slice(10).reduce((sum, entry) => sum + entry[1], 0);
+            if (otherTotal > 0) {
+                topEntries.push(['Other', otherTotal]);
             }
-            typeChart.update();
+            if (typeChart) {
+                if (topEntries.length > 0) {
+                    typeChart.data.labels = topEntries.map(entry => entry[0]);
+                    typeChart.data.datasets[0].data = topEntries.map(entry => entry[1]);
+                    typeChart.data.datasets[0].backgroundColor = topEntries.map(entry => colorFor(entry[0]));
+                } else {
+                    typeChart.data.labels = ['No events yet'];
+                    typeChart.data.datasets[0].data = [1];
+                    typeChart.data.datasets[0].backgroundColor = ['#3b3730'];
+                }
+                const typeSignature = JSON.stringify(topEntries);
+                if (typeSignature !== lastTypeChartSignature) {
+                    lastTypeChartSignature = typeSignature;
+                    typeChart.update();
+                }
+            }
+            updateChartSummary('eventsByTypeSummary', 'Events by type', typeCounts, 'No event type data yet.');
 
-            topicChart.data.labels = Object.keys(data.eventsByTopic || {});
-            topicChart.data.datasets[0].data = Object.values(data.eventsByTopic || {});
-            topicChart.update();
+            const topicCounts = data.eventsByTopic || {};
+            if (topicChart) {
+                const topicLabels = Object.keys(topicCounts);
+                if (topicLabels.length > 0) {
+                    topicChart.data.labels = topicLabels;
+                    topicChart.data.datasets[0].data = topicLabels.map(label => topicCounts[label]);
+                } else {
+                    topicChart.data.labels = ['No events yet'];
+                    topicChart.data.datasets[0].data = [0];
+                }
+                const topicSignature = JSON.stringify(topicCounts);
+                if (topicSignature !== lastTopicChartSignature) {
+                    lastTopicChartSignature = topicSignature;
+                    topicChart.update();
+                }
+            }
+            updateChartSummary('eventsByTopicSummary', 'Traffic by topic', topicCounts, 'No topic data yet.');
 
             const tbody = document.getElementById('messageTableBody');
             const messages = data.recentMessages || [];
             document.getElementById('logCountBadge').textContent = messages.length + ' events';
+            const signature = JSON.stringify(messages);
+            if (signature === lastMessagesSignature) {
+                return;
+            }
+            lastMessagesSignature = signature;
             clearNode(tbody);
             if (messages.length === 0) {
                 emptyRow(tbody, 7, 'No events processed yet. Use the test publisher form to send events!');
@@ -546,11 +804,32 @@
                 cell(row, 'td', msg.topic || '-', 'code-cell');
                 cell(row, 'td', msg.partitionKey || '-');
                 cell(row, 'td', (msg.durationMs == null ? '-' : msg.durationMs) + ' ms');
-                const correlation = cell(row, 'td',
-                    msg.correlationId ? msg.correlationId.substring(0, 8) + '...' : '-', 'mono-text');
+                const correlation = cell(row, 'td', msg.correlationId || '-', 'mono-text correlation-cell');
                 correlation.title = msg.correlationId || '';
                 tbody.appendChild(row);
             });
+        }
+
+        function colorFor(label) {
+            let hash = 0;
+            const text = label || 'unknown';
+            for (let i = 0; i < text.length; i++) {
+                hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+            }
+            return chartPalette[hash % chartPalette.length];
+        }
+
+        function updateChartSummary(id, title, counts, emptyText) {
+            const element = document.getElementById(id);
+            if (!element) {
+                return;
+            }
+            const entries = Object.entries(counts || {}).sort((a, b) => b[1] - a[1]);
+            if (entries.length === 0) {
+                element.textContent = emptyText;
+                return;
+            }
+            element.textContent = title + ': ' + entries.map(entry => entry[0] + ' ' + entry[1]).join(', ') + '.';
         }
 
         function showAlert(kind, title, message) {
@@ -566,21 +845,30 @@
         async function handlePublish(event) {
             event.preventDefault();
             const btn = document.getElementById('btnPublish');
+            const btnLabel = document.getElementById('btnPublishLabel');
+            const payloadField = document.getElementById('pubPayload');
             const eventType = document.getElementById('pubEventType').value.trim();
             const topic = document.getElementById('pubTopic').value.trim();
             const key = document.getElementById('pubKey').value.trim();
-            const payloadRaw = document.getElementById('pubPayload').value.trim();
+            const payloadRaw = payloadField.value.trim();
 
             let payloadObj;
             try {
                 payloadObj = JSON.parse(payloadRaw);
             } catch (e) {
+                payloadField.setAttribute('aria-invalid', 'true');
                 showAlert('alert-error', 'Invalid JSON:', e.message);
+                payloadField.focus();
                 return;
             }
+            payloadField.removeAttribute('aria-invalid');
 
+            const restoreFocus = document.activeElement === btn;
             btn.disabled = true;
-            btn.textContent = 'Publishing...';
+            btn.setAttribute('aria-busy', 'true');
+            if (btnLabel) {
+                btnLabel.textContent = 'Publishing…';
+            }
             const requestBody = {
                 eventType: eventType,
                 topic: topic ? topic : null,
@@ -590,45 +878,91 @@
             };
 
             try {
-                const res = await fetch('/admin/api/publish', {
+                const result = await fetchJson(urls.publish, {
                     method: 'POST',
-                    credentials: 'same-origin',
                     headers: csrfHeaders({ 'Content-Type': 'application/json' }),
                     body: JSON.stringify(requestBody)
                 });
-                const data = await res.json();
-                if (res.ok && data.status === 'SUCCESS') {
+                if (result.authFailed) {
+                    return;
+                }
+                const data = result.data;
+                if (!result.error && data && data.status === 'SUCCESS') {
                     const suffix = data.duplicate ? ' (duplicate suppressed)' : '';
                     showAlert('alert-success', 'Success!',
                         'Published to topic ' + (data.topic || '-') + ' in ' + data.durationMs + 'ms' + suffix
                         + '. Correlation ID: ' + (data.correlationId || '-'));
+                    await refreshAll();
                 } else {
-                    showAlert('alert-error', 'Publication Notice:',
-                        (data.message || 'Error publishing event') + ' [' + (data.errorCode || 'unknown') + ']');
+                    const message = (data && (data.detail || data.title || data.message))
+                        || result.message || ('HTTP ' + (result.status || 'error'));
+                    const code = data && data.errorCode ? ' [' + data.errorCode + ']' : '';
+                    showAlert('alert-error', 'Publication Notice:', message + code);
                 }
-                fetchMetrics();
-            } catch (err) {
-                showAlert('alert-error', 'Network error:', err.message);
             } finally {
                 btn.disabled = false;
-                btn.textContent = '🚀 Publish via Camel to Kafka';
+                btn.removeAttribute('aria-busy');
+                if (btnLabel) {
+                    btnLabel.textContent = 'Publish via Camel to Kafka';
+                }
+                if (restoreFocus) {
+                    btn.focus();
+                }
             }
         }
 
-        async function resetMetrics() {
-            if (!confirm('Are you sure you want to reset all message processing metrics?')) return;
-            try {
-                const response = await fetch('/admin/api/metrics/reset', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: csrfHeaders()
-                });
-                if (!response.ok) {
-                    alert('Failed to reset metrics: HTTP ' + response.status);
-                }
-                fetchMetrics();
-            } catch (err) {
-                alert('Failed to reset metrics: ' + err.message);
+        function resetMetrics() {
+            if (!resetArmed) {
+                resetArmed = true;
+                setResetLabel('Confirm reset?');
+                announce('Press Reset Counters again within 5 seconds to confirm.');
+                resetTimer = setTimeout(cancelReset, 5000);
+                return;
+            }
+            cancelReset();
+            performReset();
+        }
+
+        function cancelReset() {
+            resetArmed = false;
+            clearTimeout(resetTimer);
+            setResetLabel('Reset Counters');
+        }
+
+        function setResetLabel(text) {
+            const btn = document.getElementById('resetBtn');
+            if (!btn) {
+                return;
+            }
+            clearNode(btn);
+            const icon = document.createElement('span');
+            icon.setAttribute('aria-hidden', 'true');
+            icon.className = 'btn-marker';
+            icon.textContent = '↺';
+            btn.appendChild(icon);
+            btn.appendChild(document.createTextNode(' ' + text));
+        }
+
+        async function performReset() {
+            announce('Resetting message processing counters…');
+            const result = await fetchJson(urls.reset, { method: 'POST', headers: csrfHeaders() });
+            if (result.authFailed) {
+                return;
+            }
+            if (result.error) {
+                const message = (result.data && (result.data.detail || result.data.title || result.data.message))
+                    || result.message || ('HTTP ' + (result.status || 'error'));
+                announce('Failed to reset metrics: ' + message);
+                return;
+            }
+            announce('Message processing counters were reset.');
+            await refreshAll();
+        }
+
+        function announce(message) {
+            const status = document.getElementById('actionStatus');
+            if (status) {
+                status.textContent = message;
             }
         }
 
@@ -679,36 +1013,39 @@
                     alertLevel: "CRITICAL"
                 }, null, 2);
             }
+            announce('Loaded ' + type + ' example.');
         }
 
         function formatTime(isoStr) {
             if (!isoStr) return '-';
-            try {
-                const d = new Date(isoStr);
-                return d.toLocaleTimeString() + '.' + String(d.getMilliseconds()).padStart(3, '0');
-            } catch (e) {
+            const d = new Date(isoStr);
+            if (Number.isNaN(d.getTime())) {
                 return isoStr;
             }
-        }
-
-        function escapeHtml(value) {
-            if (value == null) return '';
-            return String(value)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
+            return d.toLocaleTimeString() + '.' + String(d.getMilliseconds()).padStart(3, '0');
         }
 
         window.addEventListener('DOMContentLoaded', () => {
             initCharts();
-            fetchMetrics();
-            fetchObservability();
+            setRefreshStatus(true, 'Loading live data…');
+            refreshAll().then(schedulePoll);
 
             const refreshBtn = document.getElementById('refreshBtn');
             if (refreshBtn) {
-                refreshBtn.addEventListener('click', fetchMetrics);
+                refreshBtn.addEventListener('click', async () => {
+                    await refreshAll();
+                    schedulePoll();
+                });
+            }
+            const autoRefresh = document.getElementById('autoRefreshCheckbox');
+            if (autoRefresh) {
+                autoRefresh.addEventListener('change', () => {
+                    if (autoRefresh.checked) {
+                        refreshAll().then(schedulePoll);
+                    } else {
+                        clearTimeout(pollTimer);
+                    }
+                });
             }
             const resetBtn = document.getElementById('resetBtn');
             if (resetBtn) {
@@ -719,22 +1056,13 @@
                 publishForm.addEventListener('submit', handlePublish);
             }
             document.querySelectorAll('.template-pill[data-template]').forEach(pill => {
-                const apply = () => applyTemplate(pill.dataset.template);
-                pill.addEventListener('click', apply);
-                pill.addEventListener('keydown', event => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        apply();
-                    }
-                });
+                pill.addEventListener('click', () => applyTemplate(pill.dataset.template));
             });
-
-            setInterval(() => {
-                if (document.getElementById('autoRefreshCheckbox').checked) {
-                    fetchMetrics();
-                    fetchObservability();
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && autoRefresh && autoRefresh.checked) {
+                    refreshAll();
                 }
-            }, refreshIntervalMs);
+            });
         });
     </script>
 </body>

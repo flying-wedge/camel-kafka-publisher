@@ -8,6 +8,7 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+MANAGEMENT_URL="${MANAGEMENT_URL:-http://localhost:8081}"
 SMOKE_USER="${SMOKE_USER:-user}"
 SMOKE_PASS="${SMOKE_PASS:-user123}"
 READY_TIMEOUT="${READY_TIMEOUT:-120}"
@@ -46,9 +47,34 @@ publish() {
     printf '%s\n' "${result}"
 }
 
+printf '[chaos] waiting for application readiness\n'
+readiness_deadline=$((SECONDS + READY_TIMEOUT))
+until curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null | grep -q '"status":"UP"'; do
+    (( SECONDS < readiness_deadline )) || fail "application did not become ready within ${READY_TIMEOUT}s"
+    sleep 2
+done
+
 printf '[chaos] stopping kafka\n'
 docker compose stop kafka >/dev/null
 KAFKA_STOPPED=1
+
+printf '[chaos] waiting for the broker outage to be detected\n'
+# The first publish can still succeed before the client notices the stopped
+# broker, so wait for the observable 503 state before asserting strictly.
+outage_deadline=$((SECONDS + 45))
+detected=0
+while (( SECONDS < outage_deadline )); do
+    result="$(publish)"
+    code="${result%% *}"
+    printf '[chaos] probing outage: %s\n' "${result}"
+    if [[ "${code}" == "503" ]]; then
+        detected=1
+        break
+    fi
+    [[ "${code}" == "200" ]] || fail "expected 200 or 503 while the broker stops, got ${code}"
+    sleep 1
+done
+(( detected == 1 )) || fail "broker outage was not detected within 45s"
 
 printf '[chaos] publishing during the outage\n'
 for attempt in 1 2 3 4 5 6; do
@@ -67,8 +93,8 @@ printf '[chaos] restarting kafka\n'
 docker compose start kafka >/dev/null
 KAFKA_STOPPED=0
 deadline=$((SECONDS + READY_TIMEOUT))
-until curl -fsS "${BASE_URL}/admin/api/metrics" -u "${SMOKE_USER}:${SMOKE_PASS}" >/dev/null 2>&1 \
-    || curl -fsS "${BASE_URL}/api/v1/observability/health" >/dev/null 2>&1; do
+until curl -fsS "${BASE_URL}/api/v1/observability/health" >/dev/null 2>&1 \
+    || curl -fsS "${BASE_URL}/admin/api/metrics" -u "${SMOKE_USER}:${SMOKE_PASS}" >/dev/null 2>&1; do
     (( SECONDS < deadline )) || fail "application did not recover within ${READY_TIMEOUT}s"
     sleep 2
 done

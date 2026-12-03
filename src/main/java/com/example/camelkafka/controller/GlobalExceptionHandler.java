@@ -55,6 +55,19 @@ public class GlobalExceptionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /** Fixed client-safe details for common statuses. */
+    private static final Map<Integer, String> SAFE_STATUS_DETAILS = Map.ofEntries(
+            Map.entry(400, "Bad request"),
+            Map.entry(401, "Unauthorized"),
+            Map.entry(403, "Forbidden"),
+            Map.entry(404, "Resource not found"),
+            Map.entry(405, "Method not allowed"),
+            Map.entry(409, "Conflict"),
+            Map.entry(413, "Payload too large"),
+            Map.entry(415, "Unsupported media type"),
+            Map.entry(429, "Too many requests"),
+            Map.entry(503, "Service unavailable"));
+
     /**
      * Creates the exception handler.
      */
@@ -147,7 +160,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ProblemDetail> handleMissingResource(NoResourceFoundException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND,
-                "No resource found for " + ex.getResourcePath());
+                "Resource not found");
         problem.setTitle("Not found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
@@ -161,9 +174,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatusCode(),
-                ex.getReason() == null ? "Request failed" : ex.getReason());
+                safeStatusDetail(ex.getStatusCode()));
         problem.setTitle(ex.getStatusCode().toString());
         return ResponseEntity.status(ex.getStatusCode()).body(problem);
+    }
+
+    private static String safeStatusDetail(HttpStatusCode status) {
+        // Never echo framework-supplied reasons: they can contain internal
+        // paths or diagnostic text. Map known statuses to fixed, safe text.
+        return SAFE_STATUS_DETAILS.getOrDefault(status.value(), "Request failed");
     }
 
     /**
@@ -171,9 +190,9 @@ public class GlobalExceptionHandler {
      *
      * <p>Framework {@code ErrorResponse} bodies are deliberately not returned
      * verbatim because they can carry internal exception details: their status
-     * is preserved but the body is rebuilt from a generic message. Only
-     * {@link ResponseStatusException} keeps its explicit reason; all other
-     * failures use a generic detail with a correlation identifier.</p>
+     * is preserved but the body is rebuilt from a generic message.
+     * {@link ResponseStatusException} also uses a fixed status-specific
+     * message; its supplied reason is never echoed.</p>
      *
      * @param ex unexpected exception
      * @return sanitized Problem Details with a preserved framework status where available

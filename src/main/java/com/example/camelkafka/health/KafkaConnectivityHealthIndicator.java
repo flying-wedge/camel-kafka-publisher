@@ -81,12 +81,12 @@ public class KafkaConnectivityHealthIndicator implements HealthIndicator {
         long now = System.currentTimeMillis();
         Health cached = cachedHealth;
         if (cached != null && cacheMs > 0 && now - cachedAt < cacheMs) {
-            return cached;
+            return markedCached(cached);
         }
         synchronized (this) {
             now = System.currentTimeMillis();
             if (cachedHealth != null && cacheMs > 0 && now - cachedAt < cacheMs) {
-                return cachedHealth;
+                return markedCached(cachedHealth);
             }
             Health fresh = probe();
             // Timestamp after the probe so the TTL starts when the result
@@ -103,7 +103,10 @@ public class KafkaConnectivityHealthIndicator implements HealthIndicator {
                     .describeCluster(new DescribeClusterOptions().timeoutMs((int) timeoutMs))
                     .clusterId()
                     .get(timeoutMs, TimeUnit.MILLISECONDS);
-            return Health.up().withDetail(DETAIL_CLUSTER_ID, clusterId).build();
+            return Health.up()
+                    .withDetail(DETAIL_CLUSTER_ID, clusterId)
+                    .withDetail(DETAIL_CACHED, Boolean.FALSE)
+                    .build();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             LOG.warn("kafka_health_check_interrupted");
@@ -112,5 +115,12 @@ public class KafkaConnectivityHealthIndicator implements HealthIndicator {
             LOG.warn("kafka_health_check_failed reason={}", ex.getMessage());
             return Health.down(ex).withDetail(DETAIL_CACHED, Boolean.FALSE).build();
         }
+    }
+
+    private Health markedCached(Health health) {
+        return Health.status(health.getStatus())
+                .withDetails(health.getDetails())
+                .withDetail(DETAIL_CACHED, Boolean.TRUE)
+                .build();
     }
 }

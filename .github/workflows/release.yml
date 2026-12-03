@@ -52,11 +52,27 @@ jobs:
           set -euo pipefail
           # A tag is not evidence of verification: require the ci-success check
           # run recorded for this exact commit SHA by the verification workflow.
-          conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
-            --jq '[.check_runs[] | select(.name == "CI success") | .conclusion] | last // "missing"')"
+          conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?check_name=CI%20success&filter=latest&per_page=1" \
+            --jq '.check_runs[0].conclusion // "missing"')"
           echo "CI success for ${SHA}: ${conclusion}"
           if [[ "${conclusion}" != "success" ]]; then
             echo "::error::Refusing to publish: tagged commit did not pass CI (${conclusion})" >&2
+            exit 1
+          fi
+
+      - name: Require tag to match the Maven version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(./mvnw -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          version="${version//$'\r'/}"
+          echo "tag=${tag} project.version=${version}"
+          if [[ "${version}" == *-SNAPSHOT ]]; then
+            echo "::error::Refusing to release a SNAPSHOT project version (${version})" >&2
+            exit 1
+          fi
+          if [[ "${tag}" != "${version}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match project.version ${version}" >&2
             exit 1
           fi
 

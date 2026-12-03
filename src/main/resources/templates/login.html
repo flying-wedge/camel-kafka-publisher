@@ -2,39 +2,87 @@
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#141311">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="application-name" content="Apache Camel Kafka Middleware">
+    <meta name="description" content="Sign in to the Apache Camel Kafka Middleware admin console to inspect live event metrics, latency, throughput, runtime health and the test publisher.">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+    <meta name="author" content="Apache Camel Kafka Middleware">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Apache Camel Kafka Middleware">
+    <meta property="og:title" content="Admin Login - Camel Kafka Middleware">
+    <meta property="og:description" content="Secure sign-in for the Apache Camel Kafka Middleware observability console.">
+    <meta property="og:url" th:content="${canonicalUrl}">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Admin Login - Camel Kafka Middleware">
+    <meta name="twitter:description" content="Secure sign-in for the Apache Camel Kafka Middleware observability console.">
+    <link rel="canonical" th:href="${canonicalUrl}">
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+    <link rel="manifest" th:href="@{/site.webmanifest}">
+    <link rel="apple-touch-icon" th:href="@{/favicon.svg}">
+    <link rel="alternate" type="text/plain" th:href="@{/llms.txt}" title="LLM-friendly site summary">
     <title>Admin Login - Camel Kafka Middleware</title>
-    <link rel="stylesheet" href="/css/login.css">
+    <script type="application/ld+json" th:inline="text" th:attr="nonce=${cspNonce}">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Admin Login - Camel Kafka Middleware",
+  "url": "[[${canonicalUrl}]]",
+  "description": "Secure sign-in for the Apache Camel Kafka Middleware observability console.",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "Apache Camel Kafka Middleware",
+    "url": "[[${siteUrl}]]"
+  }
+}
+    </script>
+    <link rel="stylesheet" th:href="@{/css/login.css}">
 </head>
 <body>
-    <div class="login-card">
+    <main class="login-card">
+        <a class="back-link" th:href="@{/}">← Back to home</a>
         <div class="header">
-            <div class="logo">🐪 ➔ ⚡</div>
+            <span class="brand-mark" aria-hidden="true">CK</span>
+            <p class="eyebrow">Restricted access / Operations</p>
             <h1>Admin Portal</h1>
             <p>Apache Camel Kafka Middleware</p>
         </div>
 
-        <div th:if="${param.error}" class="alert alert-error">
-            Invalid admin credentials. Please verify username and password.
+        <div th:if="${param.error != null or param.locked != null}" id="loginError"
+             class="alert alert-error" role="alert" tabindex="-1">
+            <span th:if="${param.error != null}">Invalid admin credentials. Please verify username and password.</span>
+            <span th:if="${param.locked != null}">Too many failed sign-in attempts. This account or address is temporarily locked.</span>
         </div>
-        <div th:if="${param.locked}" class="alert alert-error">
-            Too many failed sign-in attempts. This account or address is temporarily locked.
-        </div>
-        <div th:if="${param.logout}" class="alert alert-success">
+        <div th:if="${param.logout}" class="alert alert-success" role="status">
             You have been securely signed out.
         </div>
 
         <form th:action="@{/login}" method="post">
             <div class="form-group">
                 <label for="username">Admin Username</label>
-                <input type="text" id="username" name="username" placeholder="e.g. admin" required autofocus autocomplete="username" />
+                <input type="text" id="username" name="username" placeholder="e.g. admin" required autocomplete="username"
+                       autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="loginError" />
             </div>
             <div class="form-group">
                 <label for="password">Password</label>
-                <input type="password" id="password" name="password" placeholder="••••••••" required autocomplete="current-password" />
+                <input type="password" id="password" name="password" placeholder="••••••••" required autocomplete="current-password"
+                       aria-describedby="loginError" />
             </div>
             <button type="submit" class="btn-submit">Sign In to Dashboard</button>
         </form>
+
+        <script th:if="${param.error != null or param.locked != null}" th:attr="nonce=${cspNonce}">
+            document.addEventListener('DOMContentLoaded', function () {
+                var alert = document.getElementById('loginError');
+                if (alert) {
+                    alert.focus();
+                }
+            });
+        </script>
 
         <div th:if="${showCredentialHint}" class="credentials-hint">
             <strong>Local development credentials:</strong><br>
@@ -42,6 +90,6 @@
             • User: <code>user</code> / <code>user123</code> (API Publisher access only)<br>
             <em>These defaults exist only in the local profile and are never used in production.</em>
         </div>
-    </div>
+    </main>
 </body>
 </html>

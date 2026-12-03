@@ -86,7 +86,8 @@ class ConnectivityHealthEdgeCoverageTest {
         Health first = indicator.health();
         Health second = indicator.health();
 
-        assertThat(second).isSameAs(first);
+        assertThat(first.getDetails()).containsEntry("cached", false);
+        assertThat(second.getDetails()).containsEntry("cached", true);
         verify(adminClient, times(1)).describeCluster(any(DescribeClusterOptions.class));
     }
 

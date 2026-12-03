@@ -1,3 +1,6 @@
+# Optional alternative to servicemonitor.yaml. Do not enable both: duplicate
+# scrape configs double every rate()/increase() value. Keep this file out of
+# kustomization.yaml unless ServiceMonitor discovery is unavailable.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:

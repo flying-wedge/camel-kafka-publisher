@@ -78,6 +78,11 @@ public class SecurityAuditLogger {
      */
     public void authentication(String event, String username, String clientAddress, String detail) {
         AUDIT.info("security_audit event={} user={} client={} detail={}",
-                event, username, clientAddress, detail);
+                event, bounded(username), clientAddress, detail);
+    }
+
+    private static String bounded(String username) {
+        String safe = SensitiveDataSanitizer.sanitize(username);
+        return safe.substring(0, Math.min(safe.length(), 100));
     }
 }

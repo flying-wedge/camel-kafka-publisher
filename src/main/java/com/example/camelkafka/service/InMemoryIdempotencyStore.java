@@ -31,16 +31,17 @@ import java.util.Map;
  *
  * <p>Completed keys are retained for the configured TTL. The store is capped
  * and evicts the least-recently-used key, so an attacker cannot grow it
- * without bound. If capacity pressure evicts a live claim, the key is still
- * reported as IN_PROGRESS until the publisher releases or completes it, so an
- * in-flight claim is never silently lost. In-progress claims are released
- * explicitly by the publisher; a
- * process restart clears any claim left behind by a crash. It is the safe
- * default for a single instance; the interface allows a shared store to be
- * plugged in for multi-replica deployments.</p>
+ * without bound. If capacity pressure evicts a live claim, a short-lived
+ * in-flight marker keeps the key reported as IN_PROGRESS until the publisher
+ * completes/releases it or the lease expires. A crashed process therefore
+ * cannot leave a key blocked forever, while a normal publish (bounded by the
+ * delivery timeout) is never duplicated.</p>
  */
 @Component
 public class InMemoryIdempotencyStore implements IdempotencyStore {
+
+    /** Upper bound for how long an abandoned in-flight claim stays blocked. */
+    private static final long MAX_IN_FLIGHT_LEASE_MS = 300_000L;
 
     private final IdempotencyProperties properties;
     private final Clock clock;
@@ -75,15 +76,28 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
         if (!properties.isEnabled() || key == null || key.isBlank()) {
             return Claim.ACQUIRED;
         }
-        purgeExpired();
+        long now = clock.millis();
+        purgeExpired(now);
         Entry existing = entries.get(key);
         if (existing != null) {
-            return existing.completed ? Claim.DUPLICATE : Claim.IN_PROGRESS;
+            if (existing.completed) {
+                return Claim.DUPLICATE;
+            }
+            if (now - existing.createdAt < inFlightLeaseMs()) {
+                return Claim.IN_PROGRESS;
+            }
+            // The publisher never completed a long-abandoned claim (crash or
+            // stalled thread); let a retry recover instead of blocking forever.
+            entries.remove(key);
         }
-        if (evictedInFlight.containsKey(key)) {
-            return Claim.IN_PROGRESS;
+        Long evictedAt = evictedInFlight.get(key);
+        if (evictedAt != null) {
+            if (now - evictedAt < inFlightLeaseMs()) {
+                return Claim.IN_PROGRESS;
+            }
+            evictedInFlight.remove(key);
         }
-        entries.put(key, new Entry(false, clock.millis()));
+        entries.put(key, new Entry(false, now));
         evictIfNeeded();
         return Claim.ACQUIRED;
     }
@@ -119,8 +133,8 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
         return entries.size();
     }
 
-    private void purgeExpired() {
-        long cutoff = clock.millis() - properties.getTtlMs();
+    private void purgeExpired(long now) {
+        long cutoff = now - properties.getTtlMs();
         Iterator<Map.Entry<String, Entry>> iterator = entries.entrySet().iterator();
         // Access order is not creation order: inspect every entry instead of
         // stopping at the first live one.
@@ -130,7 +144,12 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
                 iterator.remove();
             }
         }
-        evictedInFlight.values().removeIf(createdAt -> createdAt < cutoff);
+        long leaseCutoff = now - inFlightLeaseMs();
+        evictedInFlight.values().removeIf(evictedAt -> evictedAt < leaseCutoff);
+    }
+
+    private long inFlightLeaseMs() {
+        return Math.max(1L, Math.min(properties.getTtlMs(), MAX_IN_FLIGHT_LEASE_MS));
     }
 
     private void evictIfNeeded() {
@@ -140,18 +159,11 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
             if (!candidate.getValue().completed) {
                 // Remember the live claim so a retry cannot acquire the same
                 // key while the original publisher is still delivering it.
+                // Markers are removed only by complete()/release(): trimming
+                // them on age or volume would let a retry duplicate an event
+                // that is still in flight.
                 evictedInFlight.put(candidate.getKey(), clock.millis());
-                trimEvictedInFlight();
             }
-            iterator.remove();
-        }
-    }
-
-    private void trimEvictedInFlight() {
-        int limit = Math.max(64, properties.getMaxEntries() * 4);
-        Iterator<Map.Entry<String, Long>> iterator = evictedInFlight.entrySet().iterator();
-        while (evictedInFlight.size() > limit && iterator.hasNext()) {
-            iterator.next();
             iterator.remove();
         }
     }

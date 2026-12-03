@@ -6,7 +6,7 @@ server:
   # Set TRUSTED_PROXY_REGEX to the same ranges as TRUSTED_PROXY_RANGES.
   tomcat:
     remoteip:
-      internal-proxies: ${TRUSTED_PROXY_REGEX:10\.\d{1,3}\.\d{1,3}\.\d{1,3}}
+      internal-proxies: ${TRUSTED_PROXY_REGEX:}
   error:
     include-message: never
   servlet:
@@ -59,7 +59,7 @@ app:
       rate-limit-enabled: true
       allow-metrics-reset: false
       # Only ingress/load-balancer ranges may supply X-Forwarded-For.
-      trusted-proxy-ranges: ${TRUSTED_PROXY_RANGES:10.0.0.0/8}
+      trusted-proxy-ranges: ${TRUSTED_PROXY_RANGES:}
   kafka:
     dead-letter-endpoint: kafka:${KAFKA_DLQ_TOPIC:events.dlq}
     # Fail readiness/startup when topics or ACLs are missing.

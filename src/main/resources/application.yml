@@ -11,14 +11,12 @@ server:
       cookie:
         http-only: true
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
-        secure: ${SESSION_COOKIE_SECURE:false}
+        secure: ${SESSION_COOKIE_SECURE:true}
       timeout: ${SESSION_TIMEOUT:30m}
 
 spring:
   application:
     name: ${APP_NAME:camel-kafka-publisher}
-  profiles:
-    default: local
   thymeleaf:
     cache: ${THYMELEAF_CACHE:false}
     mode: ${THYMELEAF_MODE:HTML}
@@ -82,7 +80,7 @@ app:
   dlq:
     fallback-enabled: ${DLQ_FALLBACK_ENABLED:true}
     fallback-directory: ${DLQ_FALLBACK_DIR:data/dlq}
-    max-retries: ${DLQ_MAX_RETRIES:2}
+    max-retries: ${DLQ_MAX_RETRIES:0}
     retry-delay-ms: ${DLQ_RETRY_DELAY_MS:500}
     max-files-per-day: ${DLQ_MAX_FILES_PER_DAY:10}
     # Retention is applied to every day, not only to today's fallback files.
@@ -105,7 +103,7 @@ app:
       rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
       max-requests-per-minute: ${RATE_LIMIT_PER_MINUTE:600}
       max-request-bytes: ${MAX_REQUEST_BYTES:1048576}
-      allow-metrics-reset: ${ALLOW_METRICS_RESET:true}
+      allow-metrics-reset: ${ALLOW_METRICS_RESET:false}
       # Empty means X-Forwarded-For is ignored entirely.
       trusted-proxy-ranges: ${TRUSTED_PROXY_RANGES:}
       login-max-attempts: ${LOGIN_MAX_ATTEMPTS:5}
@@ -115,6 +113,7 @@ app:
       enabled: ${OIDC_ENABLED:false}
       issuer-uri: ${OIDC_ISSUER_URI:https://issuer.invalid}
       jwk-set-uri: ${OIDC_JWK_SET_URI:}
+      audiences: ${OIDC_AUDIENCES:}
       authorities-claim: ${OIDC_AUTHORITIES_CLAIM:scope}
       authority-prefix: ${OIDC_AUTHORITY_PREFIX:ROLE_}
   observability:

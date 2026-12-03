@@ -24,6 +24,12 @@ if [[ "${1:-}" == "--release-check" ]]; then
         echo "Replace security-contact@your-domain.invalid with a monitored mailbox before releasing." >&2
         exit 1
     fi
+    echo "[lint] release readiness: ingress host"
+    if grep -qF 'example.com' deploy/kubernetes/ingress.yaml; then
+        echo "deploy/kubernetes/ingress.yaml still uses an example.com host." >&2
+        echo "Set the public hostname before releasing." >&2
+        exit 1
+    fi
     echo "[lint] release readiness check passed"
     exit 0
 fi

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#141311">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="application-name" content="Apache Camel Kafka Middleware">
+    <meta name="description" content="Spring Boot and Apache Camel middleware that validates, enriches and publishes events to Apache Kafka with live observability.">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+    <meta name="author" content="Apache Camel Kafka Middleware">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Apache Camel Kafka Middleware">
+    <meta property="og:title" content="Apache Camel Kafka Middleware - Kafka Event Publishing">
+    <meta property="og:description" content="Reliable event publishing to Apache Kafka with correlation IDs, dead-letter handling, resilience controls and live operational metrics.">
+    <meta property="og:url" th:content="${canonicalUrl}">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Apache Camel Kafka Middleware - Kafka Event Publishing">
+    <meta name="twitter:description" content="Reliable event publishing to Apache Kafka with live operational metrics and a secured admin console.">
+    <link rel="canonical" th:href="${canonicalUrl}">
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+    <link rel="manifest" th:href="@{/site.webmanifest}">
+    <link rel="apple-touch-icon" th:href="@{/favicon.svg}">
+    <link rel="alternate" type="text/plain" th:href="@{/llms.txt}" title="LLM-friendly site summary">
+    <title>Apache Camel Kafka Middleware - Kafka Event Publishing</title>
+    <script type="application/ld+json" th:inline="text" th:attr="nonce=${cspNonce}">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Apache Camel Kafka Middleware",
+  "url": "[[${canonicalUrl}]]",
+  "description": "Spring Boot 4 and Apache Camel 4 middleware that validates, enriches and publishes events to Apache Kafka, with a secured admin observability console.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Any",
+  "softwareVersion": "[[${appVersion}]]",
+  "isAccessibleForFree": true,
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+    </script>
+    <link rel="stylesheet" th:href="@{/css/landing.css}">
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <header class="site-header">
+        <a class="brand" th:href="@{/}" aria-label="Apache Camel Kafka Middleware home">
+            <span class="brand-mark" aria-hidden="true">CK</span>
+            <span class="brand-name">Apache Camel Kafka Middleware</span>
+        </a>
+        <nav class="site-nav" aria-label="Primary navigation">
+            <a href="#features">Features</a>
+            <a href="#architecture">Architecture</a>
+            <a class="btn btn-primary" th:href="@{/login}">Admin sign in</a>
+        </nav>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+        <section class="hero" aria-labelledby="hero-title">
+            <div class="hero-copy">
+                <p class="eyebrow">Spring Boot 4 / Apache Camel 4 / Apache Kafka</p>
+                <h1 id="hero-title">Reliable event publishing with production-grade observability</h1>
+                <p class="lead">
+                    A production-ready middleware service that validates, enriches and publishes
+                    events to Apache Kafka, then exposes live KPIs, latency, throughput and
+                    component health through a secured admin console.
+                </p>
+                <div class="hero-actions">
+                    <a class="btn btn-primary btn-lg" th:href="@{/login}">Open admin dashboard</a>
+                    <a class="btn btn-outline btn-lg" th:href="@{/api/v1/observability/health}">View health JSON</a>
+                </div>
+            </div>
+            <aside class="hero-panel" aria-label="System profile">
+                <p class="panel-label">System profile</p>
+                <dl class="hero-stats">
+                    <div>
+                        <dt>Correlation</dt>
+                        <dd>End-to-end IDs</dd>
+                    </div>
+                    <div>
+                        <dt>Delivery</dt>
+                        <dd>Retries + DLQ</dd>
+                    </div>
+                    <div>
+                        <dt>Observability</dt>
+                        <dd>Live KPIs</dd>
+                    </div>
+                </dl>
+                <p class="panel-foot"><span>Current mode</span><strong>Publishing / Observing</strong></p>
+            </aside>
+        </section>
+
+        <section id="features" class="section" aria-labelledby="features-title">
+            <div class="section-heading">
+                <p class="eyebrow">Capabilities</p>
+                <h2 id="features-title">Built for operators and platform teams</h2>
+            </div>
+            <div class="feature-grid">
+                <article class="feature-card">
+                    <span class="feature-index" aria-hidden="true">01</span>
+                    <h3>Event publishing API</h3>
+                    <p>Single and bounded batch publishing with strict topic validation, payload limits, idempotency and automatic JSON serialization.</p>
+                </article>
+                <article class="feature-card">
+                    <span class="feature-index" aria-hidden="true">02</span>
+                    <h3>Real-time observability</h3>
+                    <p>Live KPI cards, event and topic charts, latency percentiles, JVM and HTTP telemetry, and a component health table.</p>
+                </article>
+                <article class="feature-card">
+                    <span class="feature-index" aria-hidden="true">03</span>
+                    <h3>Secure by default</h3>
+                    <p>Form login with CSRF protection, role-based access control, nonce-based CSP and separate machine and browser security boundaries.</p>
+                </article>
+                <article class="feature-card">
+                    <span class="feature-index" aria-hidden="true">04</span>
+                    <h3>Resilient delivery</h3>
+                    <p>Circuit breaking, bulkheads, retries, idempotency and a dead-letter path keep failures visible and recoverable.</p>
+                </article>
+            </div>
+        </section>
+
+        <section id="architecture" class="section" aria-labelledby="architecture-title">
+            <div class="section-heading">
+                <p class="eyebrow">Architecture</p>
+                <h2 id="architecture-title">One clear path from API to Kafka</h2>
+            </div>
+            <ol class="flow">
+                <li>
+                    <span class="flow-step">01</span>
+                    <strong>Validate</strong>
+                    <span>Request size, topic names, roles and payload shape.</span>
+                </li>
+                <li>
+                    <span class="flow-step">02</span>
+                    <strong>Enrich</strong>
+                    <span>Correlation ID, event type, timestamp and partition key.</span>
+                </li>
+                <li>
+                    <span class="flow-step">03</span>
+                    <strong>Publish</strong>
+                    <span>Apache Camel routes the event to Apache Kafka with retries.</span>
+                </li>
+                <li>
+                    <span class="flow-step">04</span>
+                    <strong>Observe</strong>
+                    <span>Metrics, logs, health probes and the admin dashboard update live.</span>
+                </li>
+            </ol>
+            <p class="section-note">
+                The admin dashboard is restricted to <code>ROLE_ADMIN</code>. Public health
+                data is available at <a th:href="@{/api/v1/observability/health}">/api/v1/observability/health</a>.
+            </p>
+        </section>
+
+        <section class="cta" aria-labelledby="cta-title">
+            <div>
+                <p class="eyebrow">Ready to inspect the pipeline?</p>
+                <h2 id="cta-title">Sign in to the observability console</h2>
+            </div>
+            <a class="btn btn-primary btn-lg" th:href="@{/login}">Admin sign in</a>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <p>Apache Camel Kafka Middleware • Apache License 2.0</p>
+        <nav aria-label="Footer navigation">
+            <a th:href="@{/login}">Sign in</a>
+            <a th:href="@{/api/v1/observability/health}">Health</a>
+            <a th:href="@{/llms.txt}">llms.txt</a>
+        </nav>
+    </footer>
+</body>
+</html>

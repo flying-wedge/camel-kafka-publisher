@@ -112,16 +112,35 @@ class IdempotencyStoreEdgeCoverageTest {
     }
 
     @Test
-    @DisplayName("Trims the evicted in-flight ledger beyond four times the capacity")
+    @DisplayName("Keeps evicted in-flight markers until their lease expires")
     void trimsEvictedInFlightLedger() {
         IdempotencyProperties properties = new IdempotencyProperties();
         properties.setMaxEntries(1);
-        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties);
+        MutableClock clock = new MutableClock();
+        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties, clock);
         for (int i = 0; i < 66; i++) {
             store.claim("key-" + i);
         }
 
+        // Markers are deliberately not trimmed by volume: a live publisher may
+        // still be delivering, so a retry must keep failing closed.
+        assertThat(store.claim("key-0")).isEqualTo(IdempotencyStore.Claim.IN_PROGRESS);
+        clock.advance(Duration.ofMillis(300_001L));
         assertThat(store.claim("key-0")).isEqualTo(IdempotencyStore.Claim.ACQUIRED);
-        assertThat(store.claim("key-64")).isEqualTo(IdempotencyStore.Claim.IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("Expires an abandoned in-flight claim after its lease")
+    void expiresStaleInFlightClaim() {
+        IdempotencyProperties properties = new IdempotencyProperties();
+        properties.setTtlMs(50L);
+        MutableClock clock = new MutableClock();
+        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(properties, clock);
+        assertThat(store.claim("key")).isEqualTo(IdempotencyStore.Claim.ACQUIRED);
+        assertThat(store.claim("key")).isEqualTo(IdempotencyStore.Claim.IN_PROGRESS);
+
+        clock.advance(Duration.ofMillis(100L));
+
+        assertThat(store.claim("key")).isEqualTo(IdempotencyStore.Claim.ACQUIRED);
     }
 }

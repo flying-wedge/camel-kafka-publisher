@@ -74,6 +74,21 @@ class LoginUiIntegrationTest {
 
         assertThat(document.title()).isEqualTo("Admin Login - Camel Kafka Middleware");
         assertThat(document.selectFirst("h1").text()).isEqualTo("Admin Portal");
+        assertThat(document.selectFirst("meta[name=color-scheme]").attr("content"))
+                .isEqualTo("dark");
+        assertThat(document.selectFirst(".brand-mark").text()).isEqualTo("CK");
+        assertThat(document.selectFirst("meta[name=viewport]").attr("content"))
+                .contains("width=device-width");
+        assertThat(document.selectFirst("meta[name=description]").attr("content"))
+                .contains("Sign in to the Apache Camel Kafka Middleware admin console");
+        assertThat(document.selectFirst("meta[name=robots]").attr("content"))
+                .contains("index, follow");
+        assertThat(document.selectFirst("link[rel=canonical]").attr("href"))
+                .endsWith("/login");
+        assertThat(document.selectFirst("meta[property=og:title]")).isNotNull();
+        assertThat(document.selectFirst("link[rel=manifest]").attr("href"))
+                .isEqualTo("/site.webmanifest");
+        assertThat(document.selectFirst("script[type=application/ld+json]")).isNotNull();
         assertThat(document.selectFirst("form[action='/login']")).isNotNull();
         assertThat(document.selectFirst("input[name=username]")).isNotNull();
         assertThat(document.selectFirst("input[name=password]")).isNotNull();

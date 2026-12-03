@@ -57,8 +57,26 @@ public final class ApiPaths {
     /** Full public health projection path used by security matchers. */
     public static final String OBSERVABILITY_HEALTH_FULL = API_V1 + OBSERVABILITY_HEALTH;
 
+    /** Public landing page path. */
+    public static final String HOME = "/";
+
     /** Login page path. */
     public static final String LOGIN = "/login";
+
+    /** Search-engine crawler policy. */
+    public static final String ROBOTS = "/robots.txt";
+
+    /** XML sitemap for public pages. */
+    public static final String SITEMAP = "/sitemap.xml";
+
+    /** Machine-readable project summary for AI assistants. */
+    public static final String LLMS_TXT = "/llms.txt";
+
+    /** SVG favicon used by the browser UI. */
+    public static final String FAVICON_SVG = "/favicon.svg";
+
+    /** Web application manifest used by mobile browsers. */
+    public static final String WEB_MANIFEST = "/site.webmanifest";
 
     /** Login failure redirect. */
     public static final String LOGIN_ERROR = "/login?error=true";

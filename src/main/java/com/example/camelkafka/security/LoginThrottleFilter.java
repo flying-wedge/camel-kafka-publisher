@@ -31,6 +31,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * Rejects form-login attempts while a username or client address is locked.
@@ -140,7 +141,8 @@ public class LoginThrottleFilter extends OncePerRequestFilter {
 
     private boolean isFormEncoded(HttpServletRequest request) {
         String contentType = request.getContentType();
-        return contentType != null && contentType.contains(FORM_CONTENT_TYPE);
+        return contentType != null
+                && contentType.toLowerCase(Locale.ROOT).startsWith(FORM_CONTENT_TYPE);
     }
 
     private boolean isBrowser(HttpServletRequest request) {

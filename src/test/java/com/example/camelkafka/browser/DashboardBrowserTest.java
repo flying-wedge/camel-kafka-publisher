@@ -90,6 +90,8 @@ class DashboardBrowserTest {
             assertThat(page.title()).contains("Admin Dashboard");
             assertThat(page.locator("#kpiTotalProcessed").isVisible()).isTrue();
             assertThat(page.locator("#eventsByTypeChart").isVisible()).isTrue();
+            assertThat(hasAccessibleStructure(page)).as("dashboard accessibility structure").isTrue();
+            AxeTestSupport.assertNoSeriousViolations(page);
 
             // Wait for two successive metrics polls from the dashboard's own
             // timer. Each wait is bounded, so a broken refresh fails fast
@@ -107,6 +109,26 @@ class DashboardBrowserTest {
                     .isGreaterThanOrEqualTo(2);
             assertThat(errors).noneMatch(error -> error.contains("Content Security Policy"));
             assertThat(errors).noneMatch(error -> error.contains("Refused to"));
+            assertThat(errors).as("unexpected browser console/page errors").isEmpty();
         }
+    }
+
+    private static boolean hasAccessibleStructure(Page page) {
+        return Boolean.TRUE.equals(page.evaluate("""
+                () => {
+                  const h1Count = document.querySelectorAll('h1').length;
+                  const controls = Array.from(document.querySelectorAll('input,textarea,select'))
+                    .filter(el => el.type !== 'hidden');
+                  const controlsLabelled = controls.every(el =>
+                    el.labels && el.labels.length > 0 || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'));
+                  const actions = Array.from(document.querySelectorAll('button,a.btn'));
+                  const actionsNamed = actions.every(el =>
+                    (el.textContent || '').trim().length > 0 || el.getAttribute('aria-label'));
+                  const tabIndexSane = Array.from(document.querySelectorAll('[tabindex]'))
+                    .every(el => Number(el.getAttribute('tabindex')) <= 0);
+                  return h1Count === 1 && controlsLabelled && actionsNamed && tabIndexSane
+                    && !!document.querySelector('main');
+                }
+                """));
     }
 }

@@ -43,6 +43,18 @@ class SecurityStartupValidatorTest {
     }
 
     @Test
+    @DisplayName("Fails startup for default credentials when the local profile was not opted into")
+    void rejectsImplicitLocalDefaults() {
+        SecurityProperties properties = properties("admin", "admin123", "user", "user123");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setDefaultProfiles("local");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("well-known default password");
+    }
+
+    @Test
     @DisplayName("Fails startup for default credentials outside local profiles")
     void rejectsDefaultsInProduction() {
         SecurityProperties properties = properties("admin", "admin123", "user", "user123");
@@ -73,6 +85,63 @@ class SecurityStartupValidatorTest {
                 "publisher", "another-long-random-password");
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
+
+        assertThatCode(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("Rejects development defaults when a production profile is also active")
+    void rejectsMixedProductionAndLocalProfiles() {
+        SecurityProperties properties = properties("admin", "admin123", "user", "user123");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod", "local");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("well-known default password");
+    }
+
+    @Test
+    @DisplayName("Rejects dangerous management endpoint exposure outside local development")
+    void rejectsDangerousManagementExposure() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("management.server.port", "8081");
+        environment.setProperty("server.port", "8080");
+        environment.setProperty("management.endpoints.web.exposure.include", "health,env");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("sensitive management endpoint");
+    }
+
+    @Test
+    @DisplayName("Fails startup when management endpoints are collapsed onto the application port")
+    void rejectsCollapsedManagementPort() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("management.server.port", "8080");
+        environment.setProperty("server.port", "8080");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("dedicated, non-zero port");
+    }
+
+    @Test
+    @DisplayName("Accepts a dedicated management port in production")
+    void acceptsDedicatedManagementPort() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("management.server.port", "8081");
+        environment.setProperty("server.port", "8080");
 
         assertThatCode(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
                 .doesNotThrowAnyException();

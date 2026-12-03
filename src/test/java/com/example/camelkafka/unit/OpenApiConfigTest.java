@@ -53,7 +53,7 @@ class OpenApiConfigTest {
         assertThat(openApi.getServers()).hasSize(1);
         assertThat(openApi.getServers().get(0).getUrl()).isEqualTo("https://api.example.test");
         assertThat(openApi.getTags()).extracting("name")
-                .containsExactly("Event Publishing", "Admin Metrics", "Observability", "Admin UI");
+                .containsExactly("Event Publishing", "Admin Metrics", "Observability");
 
         SecurityScheme securityScheme = openApi.getComponents().getSecuritySchemes().get("basicAuth");
         assertThat(securityScheme).isNotNull();

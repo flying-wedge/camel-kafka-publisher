@@ -24,6 +24,7 @@ import com.example.camelkafka.config.KafkaCamelConfig;
 import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.config.SecurityProperties;
 import com.example.camelkafka.service.MessageMetricsService;
+import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -44,6 +45,7 @@ import org.springframework.web.bind.annotation.GetMapping;
  * refreshed by the browser from the admin REST APIs.</p>
  */
 @Controller
+@Hidden
 @Tag(name = ApiTags.ADMIN_UI, description = "Server-rendered login and dashboard pages")
 public class AdminDashboardController {
 
@@ -147,7 +149,7 @@ public class AdminDashboardController {
         model.addAttribute(MODEL_REFRESH_INTERVAL_MS, refreshIntervalMs);
         model.addAttribute(MODEL_SHOW_CREDENTIAL_HINT, securityProperties.isShowCredentialHint());
 
-        LOG.info("admin_dashboard_rendered username={} defaultTopic={} kafkaBrokers={}",
+        LOG.debug("admin_dashboard_rendered username={} defaultTopic={} kafkaBrokers={}",
                 username, kafkaCamelConfig.getDefaultTopic(), kafkaCamelConfig.getKafkaBrokers());
         return VIEW_DASHBOARD;
     }

@@ -42,7 +42,7 @@ class LoginAttemptServiceTest {
     }
 
     @Test
-    @DisplayName("Locks both username and address after the failure threshold")
+    @DisplayName("Locks the username/address pair and the address after the failure threshold")
     void locksAfterThreshold() {
         service.recordFailure("admin", "192.0.2.1");
         service.recordFailure("admin", "192.0.2.1");
@@ -51,7 +51,9 @@ class LoginAttemptServiceTest {
         service.recordFailure("admin", "192.0.2.1");
 
         assertThat(service.isLocked("admin", "192.0.2.1")).isTrue();
-        assertThat(service.isLocked("ADMIN", "198.51.100.1")).isTrue();
+        // The username counter is scoped to the source address, so an
+        // attacker cannot lock the real administrator out from another host.
+        assertThat(service.isLocked("ADMIN", "198.51.100.1")).isFalse();
         assertThat(service.isLocked("someone-else", "192.0.2.1")).isTrue();
         assertThat(service.retryAfterSeconds("admin", "192.0.2.1")).isPositive();
     }

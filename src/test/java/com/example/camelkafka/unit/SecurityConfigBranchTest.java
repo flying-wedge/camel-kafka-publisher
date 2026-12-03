@@ -40,6 +40,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -117,11 +118,50 @@ class SecurityConfigBranchTest {
     }
 
     @Test
+    @DisplayName("Builds issuer and audience validators for OIDC")
+    void jwtValidatorCoversIssuerAndAudienceBranches() {
+        OidcProperties withoutIssuer = new OidcProperties();
+        withoutIssuer.setEnabled(true);
+        withoutIssuer.setAudiences(List.of("camel-api"));
+        SecurityConfig defaultConfig = new SecurityConfig(new SecurityProperties(), withoutIssuer);
+        OAuth2TokenValidator<Jwt> defaultValidator =
+                ReflectionTestUtils.invokeMethod(defaultConfig, "jwtValidator");
+        assertThat(defaultValidator).isNotNull();
+        Jwt accepted = Jwt.withTokenValue("accepted").header("alg", "none")
+                .claim("aud", List.of("camel-api")).build();
+        Jwt rejected = Jwt.withTokenValue("rejected").header("alg", "none")
+                .claim("aud", List.of("other-api")).build();
+        Jwt noAudience = Jwt.withTokenValue("none").header("alg", "none")
+                .claim("sub", "none").build();
+        assertThat(defaultValidator.validate(accepted).hasErrors()).isFalse();
+        assertThat(defaultValidator.validate(rejected).hasErrors()).isTrue();
+        assertThat(defaultValidator.validate(noAudience).hasErrors()).isTrue();
+
+        OidcProperties blankAudience = new OidcProperties();
+        blankAudience.setEnabled(true);
+        blankAudience.setAudiences(List.of(" "));
+        OAuth2TokenValidator<Jwt> blankValidator = ReflectionTestUtils.invokeMethod(
+                new SecurityConfig(new SecurityProperties(), blankAudience), "jwtValidator");
+        assertThat(blankValidator).isNotNull();
+
+        OidcProperties withIssuer = new OidcProperties();
+        withIssuer.setEnabled(true);
+        withIssuer.setIssuerUri("https://issuer.example/realms/camel");
+        withIssuer.setAudiences(List.of("camel-api"));
+        SecurityConfig issuerConfig = new SecurityConfig(new SecurityProperties(), withIssuer);
+        OAuth2TokenValidator<Jwt> issuerValidator =
+                ReflectionTestUtils.invokeMethod(issuerConfig, "jwtValidator");
+        assertThat(issuerValidator).isNotNull();
+    }
+
+    @Test
     @DisplayName("Lazily resolves and caches a decoder when OIDC has no externally supplied decoder")
     void apiChainWithLazyDecoder() throws Exception {
         OidcProperties oidc = new OidcProperties();
         oidc.setEnabled(true);
         oidc.setJwkSetUri("http://127.0.0.1:1/jwks");
+        oidc.setIssuerUri("https://issuer.example/realms/camel");
+        oidc.setAudiences(List.of("camel-api"));
         SecurityConfig config = new SecurityConfig(new SecurityProperties(), oidc);
 
         try (AnnotationConfigWebApplicationContext context = httpContext()) {

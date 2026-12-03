@@ -33,12 +33,15 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Tracks failed login attempts per username and per client address.
+ * Tracks failed login attempts per username/address pair and per client
+ * address.
  *
  * <p>After the configured number of failures inside the counting window, both
- * keys are locked for a configurable duration. Browser and machine-API state
- * live in separate key namespaces so Basic failures cannot lock a dashboard
- * user, while both boundaries still get independent brute-force protection.</p>
+ * keys are locked for a configurable duration. Binding the username counter to
+ * the source address prevents a targeted lockout of a well-known account from
+ * rotating addresses, while the per-address counter still caps spraying across
+ * usernames. Browser and machine-API state live in separate key namespaces so
+ * Basic failures cannot lock a dashboard user.</p>
  *
  * <p>The map is bounded by evicting only unlocked entries, in a deterministic
  * order: expired windows and idle addresses first, then the least recently
@@ -50,6 +53,9 @@ public class LoginAttemptService {
 
     /** Maximum number of tracked username or address entries. */
     public static final int MAX_TRACKED_IDENTITIES = 20_000;
+
+    /** Maximum username length retained in keys and audit logs. */
+    private static final int MAX_USERNAME_LENGTH = 100;
 
     /** Namespace for session-authenticated dashboard logins. */
     public static final String SCOPE_BROWSER = "browser";
@@ -119,7 +125,7 @@ public class LoginAttemptService {
     public void recordFailure(String scope, String username, String clientAddress) {
         long now = clock.millis();
         failureCounter.increment();
-        register(scopeKey(scope, usernameKey(username)), now);
+        register(scopeKey(scope, usernameKey(username, clientAddress)), now);
         register(scopeKey(scope, addressKey(clientAddress)), now);
         enforceBound(now);
     }
@@ -142,7 +148,7 @@ public class LoginAttemptService {
      * @param clientAddress resolved client address
      */
     public void recordSuccess(String scope, String username, String clientAddress) {
-        attempts.remove(scopeKey(scope, usernameKey(username)));
+        attempts.remove(scopeKey(scope, usernameKey(username, clientAddress)));
         attempts.remove(scopeKey(scope, addressKey(clientAddress)));
     }
 
@@ -167,7 +173,7 @@ public class LoginAttemptService {
      */
     public boolean isLocked(String scope, String username, String clientAddress) {
         long now = clock.millis();
-        return isLocked(scopeKey(scope, usernameKey(username)), now)
+        return isLocked(scopeKey(scope, usernameKey(username, clientAddress)), now)
                 || isLocked(scopeKey(scope, addressKey(clientAddress)), now);
     }
 
@@ -192,7 +198,7 @@ public class LoginAttemptService {
      */
     public long retryAfterSeconds(String scope, String username, String clientAddress) {
         long now = clock.millis();
-        long until = Math.max(lockUntil(scopeKey(scope, usernameKey(username)), now),
+        long until = Math.max(lockUntil(scopeKey(scope, usernameKey(username, clientAddress)), now),
                 lockUntil(scopeKey(scope, addressKey(clientAddress)), now));
         return until > now ? Math.max(1L, (until - now) / 1000L) : 0L;
     }
@@ -303,8 +309,15 @@ public class LoginAttemptService {
         return (scope == null || scope.isBlank() ? SCOPE_BROWSER : scope) + ":" + identity;
     }
 
-    private static String usernameKey(String username) {
-        return "user:" + (username == null ? UNKNOWN : username.trim().toLowerCase(Locale.ROOT));
+    private static String usernameKey(String username, String address) {
+        // Bind the username counter to the client address. A global
+        // username-only lockout lets anyone who knows "admin" lock the real
+        // administrator out from rotating source addresses.
+        String normalized = username == null ? UNKNOWN : username.trim().toLowerCase(Locale.ROOT);
+        if (normalized.length() > MAX_USERNAME_LENGTH) {
+            normalized = normalized.substring(0, MAX_USERNAME_LENGTH);
+        }
+        return "user:" + normalized + "|" + addressKey(address);
     }
 
     private static String addressKey(String address) {

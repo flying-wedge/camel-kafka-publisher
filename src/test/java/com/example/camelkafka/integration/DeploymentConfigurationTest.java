@@ -115,7 +115,8 @@ class DeploymentConfigurationTest {
                 .contains("MANAGEMENT_PORT=8081")
                 .contains("KAFKA_DELIVERY_TIMEOUT_MS=30000")
                 .contains("ALLOW_METRICS_RESET=false")
-                .contains("TRUSTED_PROXY_RANGES=10.0.0.0/8");
+                .contains("TRUSTED_PROXY_RANGES=\n")
+                .contains("TRUSTED_PROXY_REGEX=");
     }
 
     /** Resolves a repository-relative path regardless of the surefire working directory. */

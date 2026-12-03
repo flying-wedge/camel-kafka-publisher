@@ -96,7 +96,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            # Durable fallback for dead letters when Kafka itself is down.
+            # Best-effort local fallback for dead letters. This emptyDir
+            # survives container restarts but is lost if the pod is evicted or
+            # rescheduled; use a PVC for durable retention.
             - name: data
               mountPath: /app/data
           startupProbe:

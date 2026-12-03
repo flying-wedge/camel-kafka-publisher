@@ -94,7 +94,9 @@ class KafkaConnectivityHealthIndicatorTest {
         Health second = cached.health();
 
         assertThat(first.getStatus()).isEqualTo(Status.UP);
-        assertThat(second).isSameAs(first);
+        assertThat(first.getDetails()).containsEntry("cached", false);
+        assertThat(second.getStatus()).isEqualTo(Status.UP);
+        assertThat(second.getDetails()).containsEntry("cached", true);
         org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(1))
                 .describeCluster(any(DescribeClusterOptions.class));
     }
@@ -110,7 +112,9 @@ class KafkaConnectivityHealthIndicatorTest {
         Health first = cached.health();
         assertThat(first.getStatus()).isEqualTo(Status.DOWN);
         assertThat(first.getDetails()).containsEntry("cached", false);
-        assertThat(cached.health()).isSameAs(first);
+        Health second = cached.health();
+        assertThat(second.getStatus()).isEqualTo(Status.DOWN);
+        assertThat(second.getDetails()).containsEntry("cached", true);
         org.mockito.Mockito.verify(adminClient, org.mockito.Mockito.times(1))
                 .describeCluster(any(DescribeClusterOptions.class));
     }

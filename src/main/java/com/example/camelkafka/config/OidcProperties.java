@@ -18,8 +18,13 @@
 package com.example.camelkafka.config;
 
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Optional OIDC/JWT resource-server configuration.
@@ -30,7 +35,7 @@ import org.springframework.validation.annotation.Validated;
  */
 @Validated
 @ConfigurationProperties(prefix = "app.security.oidc")
-public class OidcProperties {
+public class OidcProperties implements InitializingBean {
 
     /** Whether JWT resource-server authentication is enabled for the API. */
     private boolean enabled;
@@ -42,17 +47,42 @@ public class OidcProperties {
     /** Optional explicit JWK set URI when discovery is not available. */
     private String jwkSetUri;
 
+    /** Accepted token audiences; required when OIDC is enabled. */
+    private List<String> audiences = new ArrayList<>();
+
     /** JWT claim mapped to authorities; defaults to Spring Security's scope claim. */
     private String authoritiesClaim = "scope";
 
     /** Authority prefix applied to claim values. */
-    private String authorityPrefix = "SCOPE_";
+    private String authorityPrefix = "ROLE_";
 
     /**
      * Creates the default OIDC configuration.
      */
     public OidcProperties() {
         // Values are bound from app.security.oidc.* properties.
+    }
+
+    /**
+     * Fails startup when OIDC is enabled with an unusable discovery
+     * configuration.
+     *
+     * <p>Without this check the lazy {@code JwtDecoder} would only fail on the
+     * first bearer request, long after the deployment appeared healthy.</p>
+     */
+    @Override
+    public void afterPropertiesSet() {
+        if (!enabled) {
+            return;
+        }
+        if (audiences == null || audiences.stream().allMatch(audience -> !StringUtils.hasText(audience))) {
+            throw new IllegalStateException("OIDC is enabled but no audience is configured. "
+                    + "Set OIDC_AUDIENCES to the accepted token audience.");
+        }
+        if (!StringUtils.hasText(jwkSetUri) && issuerUri.contains(".invalid")) {
+            throw new IllegalStateException("OIDC is enabled but no usable issuer or JWK set URI is configured. "
+                    + "Set OIDC_ISSUER_URI or OIDC_JWK_SET_URI before starting.");
+        }
     }
 
     /**
@@ -107,6 +137,24 @@ public class OidcProperties {
      */
     public void setJwkSetUri(String jwkSetUri) {
         this.jwkSetUri = jwkSetUri;
+    }
+
+    /**
+     * Returns the accepted token audiences.
+     *
+     * @return token audiences
+     */
+    public List<String> getAudiences() {
+        return audiences == null ? List.of() : audiences;
+    }
+
+    /**
+     * Sets the accepted token audiences.
+     *
+     * @param audiences token audiences
+     */
+    public void setAudiences(List<String> audiences) {
+        this.audiences = audiences;
     }
 
     /**
