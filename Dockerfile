@@ -32,7 +32,7 @@ COPY ${JAR_PATH} /workspace/target/camel-kafka-publisher-release.jar
 FROM ${JAR_SOURCE} AS jar-source
 
 # Digest-pinned runtime: eclipse-temurin:21-jre-jammy
-FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5
+FROM eclipse-temurin:25-jre-jammy@sha256:1c6798886da1ae157e6c751cedb80eacf15d883e651ffe9acdcc534c19f482de
 WORKDIR /app
 
 ARG APP_VERSION=1.0.0-SNAPSHOT
