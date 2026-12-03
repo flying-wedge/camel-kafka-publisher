@@ -28,6 +28,7 @@ ARG JAR_PATH=target/camel-kafka-publisher-release.jar
 COPY ${JAR_PATH} /workspace/target/camel-kafka-publisher-release.jar
 
 # Docker does not expand variables in COPY --from, so alias the selected stage.
+# hadolint ignore=DL3006
 FROM ${JAR_SOURCE} AS jar-source
 
 # Digest-pinned runtime: eclipse-temurin:21-jre-jammy

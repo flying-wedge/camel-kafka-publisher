@@ -140,9 +140,22 @@ jobs:
           restore-keys: |
             odc-data-${{ runner.os }}-
 
-      - name: OWASP Dependency-Check (CVSS >= 7 gate)
+      - name: Check NVD API key availability
+        id: nvd
         env:
-          # Optional: without it the NVD API is rate-limited. Never print it.
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [[ -n "${NVD_API_KEY:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::NVD_API_KEY is not configured; skipping OWASP Dependency-Check. OSV and Trivy remain active."
+          fi
+
+      - name: OWASP Dependency-Check (CVSS >= 7 gate)
+        if: steps.nvd.outputs.enabled == 'true'
+        env:
+          # Never print the key; it is only passed to the scanner process.
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         run: ./mvnw -B -ntp -Psecurity-scan org.owasp:dependency-check-maven:check
 
@@ -351,6 +364,7 @@ jobs:
           format: cyclonedx-json
           output-file: image-sbom.cdx.json
           artifact-name: image-sbom
+          upload-artifact: false
 
       - name: Upload container SBOM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

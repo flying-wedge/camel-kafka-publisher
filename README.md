@@ -469,7 +469,9 @@ CI adds, in separate pinned jobs:
 OSV exceptions are deliberately empty: currently reported lz4-java and
 snappy-java advisories have fixed versions and must be remediated by upgrading
 the dependencies rather than suppressed. `NVD_API_KEY` may be set as a repository
-secret to avoid NVD rate limiting; no secret is required for the pipeline to run.
+secret to enable the OWASP Dependency-Check gate; when it is absent the gate is
+skipped with a warning and OSV-Scanner plus Trivy remain active. No secret is
+required for the pipeline to run.
 Downloaded binaries (OSV-Scanner, hadolint, kubeconform, kube-linter, gitleaks
 and actionlint) are pinned to a verified SHA-256 digest and fetched with
 `curl -fSL`; GitHub Actions are pinned to commit SHAs. The exceptions are
