@@ -65,7 +65,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Configures two separate security boundaries:
+ * Configures two separate security boundaries.
  *
  * <ul>
  *   <li>a stateless HTTP Basic (or optional OIDC bearer) chain for the machine
