@@ -44,7 +44,7 @@
              the browser job (-Djacoco.skip=true, no prepare-agent) still starts. -->
         <argLine/>
         <!-- Security overrides for transitive Kafka compression libraries (OSV/Dependency-Check). -->
-        <lz4.version>1.11.4</lz4.version>
+        <lz4.version>1.15.0</lz4.version>
         <snappy.version>1.1.10.9</snappy.version>
     </properties>
 
