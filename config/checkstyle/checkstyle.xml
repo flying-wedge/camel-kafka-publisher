@@ -58,7 +58,7 @@
             <property name="minLineCount" value="-1"/>
             <property name="allowMissingPropertyJavadoc" value="false"/>
         </module>
-        <module name="JavadocStyle"/>
+        <module name="SummaryJavadoc"/>
         <module name="NonEmptyAtclauseDescription"/>
         <module name="AtclauseOrder">
             <property name="tagOrder" value="@param, @return, @throws, @see, @since"/>
