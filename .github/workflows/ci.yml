@@ -514,7 +514,8 @@ jobs:
           cache: maven
 
       - name: Run PIT mutation coverage
-        run: ./mvnw -B -ntp -Pmutation-testing org.pitest:pitest-maven:mutationCoverage
+        # PIT needs compiled production and test classes in a fresh checkout.
+        run: ./mvnw -B -ntp -Pmutation-testing test-compile org.pitest:pitest-maven:mutationCoverage
 
       - name: Upload mutation report
         if: always()
