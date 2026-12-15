@@ -492,8 +492,8 @@ CI adds, in separate pinned jobs:
   recovery without destabilizing normal PRs;
 - a nightly/manual PIT mutation-testing job for the security/config packages,
   also available locally as
-  `./mvnw -Pmutation-testing org.pitest:pitest-maven:mutationCoverage` or
-  `make mutation`.
+  `./mvnw -Pmutation-testing test-compile org.pitest:pitest-maven:mutationCoverage`
+  or `make mutation`.
 
 ### Security gate thresholds
 

@@ -93,7 +93,7 @@ browser-test:
 	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='$(BROWSER_TESTS)' -Dbrowser=$(BROWSER) test
 
 mutation:
-	./mvnw -B -ntp -Pmutation-testing org.pitest:pitest-maven:mutationCoverage
+	./mvnw -B -ntp -Pmutation-testing test-compile org.pitest:pitest-maven:mutationCoverage
 
 load:
 	k6 run -e BASE_URL=$${BASE_URL:-http://localhost:8080} scripts/load-test.js
