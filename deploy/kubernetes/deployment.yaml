@@ -1,4 +1,6 @@
-# Concrete Deployment consumed by `kubectl apply -k deploy/kubernetes`.
+# Deployment consumed by the kustomization. The ingress in this directory is an
+# envsubst template, so apply through the documented INGRESS_HOST render flow in
+# deploy/README.md rather than a bare `kubectl apply -k deploy/kubernetes`.
 # The image default matches `docker build -t camel-kafka-publisher:1.0.0 .`;
 # production deploys set an immutable digest through kustomize's `images`
 # transformer (see deploy/README.md). ConfigMap rollouts are handled by the

@@ -56,6 +56,10 @@ public class SecurityStartupValidator implements InitializingBean {
     /** Example-value prefixes that must never become real credentials. */
     private static final List<String> PLACEHOLDER_PREFIXES = List.of("replace-with-", "change-me", "your-");
 
+    /** Default session cookie names per environment class. */
+    private static final String DEFAULT_SESSION_COOKIE_NAME = "JSESSIONID";
+    private static final String PRODUCTION_SESSION_COOKIE_NAME = "__Host-CKSESSION";
+
     private final SecurityProperties properties;
     private final Environment environment;
 
@@ -91,6 +95,7 @@ public class SecurityStartupValidator implements InitializingBean {
             requireDedicatedManagementPort();
             requireSafeManagementExposure();
         }
+        validateSessionCookie(!local);
         if (properties.getAdmin().getUsername().equalsIgnoreCase(properties.getUser().getUsername())) {
             throw new IllegalStateException(
                     "APP_SECURITY_ADMIN_USERNAME and APP_SECURITY_USER_USERNAME must differ");
@@ -115,6 +120,47 @@ public class SecurityStartupValidator implements InitializingBean {
             if ("*".equals(name) || DANGEROUS_MANAGEMENT_ENDPOINTS.contains(name)) {
                 throw new IllegalStateException("Refusing to expose sensitive management endpoint '" + name
                         + "' outside local development. Limit MANAGEMENT_ENDPOINTS to health,prometheus.");
+            }
+        }
+    }
+
+    private void validateSessionCookie(boolean hardenedEnvironment) {
+        String defaultName = hardenedEnvironment ? PRODUCTION_SESSION_COOKIE_NAME : DEFAULT_SESSION_COOKIE_NAME;
+        String configuredName = environment.getProperty("server.servlet.session.cookie.name", defaultName);
+        String cookieName = configuredName == null ? "" : configuredName.trim();
+        boolean secure = Boolean.parseBoolean(
+                environment.getProperty("server.servlet.session.cookie.secure", "true").trim());
+        String path = environment.getProperty("server.servlet.session.cookie.path", "/");
+        String domain = environment.getProperty("server.servlet.session.cookie.domain", "");
+
+        if (!StringUtils.hasText(cookieName)) {
+            throw new IllegalStateException("server.servlet.session.cookie.name must not be empty");
+        }
+        boolean hostPrefixed = cookieName.startsWith("__Host-");
+        boolean securePrefixed = cookieName.startsWith("__Secure-");
+        if ((hostPrefixed || securePrefixed) && !secure) {
+            throw new IllegalStateException("Session cookie name '" + cookieName
+                    + "' requires server.servlet.session.cookie.secure=true");
+        }
+        if (hostPrefixed) {
+            if (path == null || !"/".equals(path.trim())) {
+                throw new IllegalStateException("__Host- session cookies require "
+                        + "server.servlet.session.cookie.path=/");
+            }
+            if (StringUtils.hasText(domain)) {
+                throw new IllegalStateException("__Host- session cookies must not configure "
+                        + "server.servlet.session.cookie.domain");
+            }
+        }
+        if (hardenedEnvironment) {
+            if (!hostPrefixed && !securePrefixed) {
+                throw new IllegalStateException("Production session cookie name '" + cookieName
+                        + "' must use a __Host- or __Secure- prefix. Set SESSION_COOKIE_NAME "
+                        + "to a secure cookie name or leave the production default.");
+            }
+            if (!secure) {
+                throw new IllegalStateException("Production session cookies require "
+                        + "server.servlet.session.cookie.secure=true");
             }
         }
     }

@@ -75,6 +75,8 @@ class AdminUiIntegrationTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(header().string("X-Frame-Options", "DENY"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains"))
                 .andExpect(header().string("Referrer-Policy", "no-referrer"))
                 .andExpect(header().string("Permissions-Policy",
                         "camera=(), microphone=(), geolocation=(), payment=()"))
@@ -290,6 +292,16 @@ class AdminUiIntegrationTest {
         assertThat(manifest.getResponse().getContentAsString())
                 .contains("\"start_url\": \".\"")
                 .contains("\"src\": \"favicon.svg\"");
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    @DisplayName("Machine API responses also include the HSTS header")
+    void machineApiIncludesHstsHeader() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/metrics"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains"));
     }
 
     @Test

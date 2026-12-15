@@ -11,7 +11,9 @@ docker build -t camel-kafka-publisher:1.0.0 .
 The image runs as UID/GID 999, uses `MaxRAMPercentage=65`, exits on
 `OutOfMemoryError`, carries OCI labels and defines a `HEALTHCHECK` against
 `/actuator/health/readiness` on the management port 8081. Bases are pinned by
-digest; replace the image tag in Kubernetes with an immutable digest.
+digest; replace the image tag in Kubernetes with an immutable digest. The
+runtime base also applies Ubuntu security updates at build time, so refresh the
+pinned runtime digest and rebuild when upstream publishes base-image fixes.
 
 ## Local stack
 
@@ -44,10 +46,16 @@ Kafka topics are created by the `kafka-init` service. The app uses
 ## Kubernetes
 
 Prerequisites: `kubectl`, `kustomize` (or a `kubectl` with built-in Kustomize),
-`crane` (to resolve a tag to a digest) and a secret manager that can create the
-`camel-kafka-secrets` Secret. The committed manifests are concrete —
-`kubectl kustomize deploy/kubernetes` renders a valid set with no separate
-templating step.
+`crane` (to resolve a tag to a digest), `envsubst` (GNU gettext; package
+`gettext-base` on Debian/Ubuntu) and a secret manager that can create the
+`camel-kafka-secrets` Secret.
+
+`deploy/kubernetes/ingress.yaml` is an envsubst template: both the TLS host and
+the rule host are `${INGRESS_HOST}`, and the file carries the required
+`# templated-with: envsubst` marker. Kustomize does not expand environment
+variables, so render the ingress before applying. Do **not** replace the
+template with a real hostname in the committed manifest, and do not commit a
+rendered copy.
 
 1. Build and push the image, then pin its **immutable digest** with Kustomize's
    `images` transformer. The default `image:` in `deployment.yaml`
@@ -61,7 +69,7 @@ templating step.
      cd deploy/kubernetes
      kustomize edit set image camel-kafka-publisher="${IMAGE%:*}@${DIGEST}"
    )
-   kubectl kustomize deploy/kubernetes   # inspect before applying
+   kubectl kustomize deploy/kubernetes   # inspect; host still shows ${INGRESS_HOST}
    ```
 
    Equivalently, edit `deploy/kubernetes/kustomization.yaml` directly:
@@ -79,25 +87,48 @@ templating step.
    `checksum/config` annotation to update.
 
    `scripts/lint-infra.sh` rejects literal `replace-with-` values, all-zero
-   `sha256:` digests and `your-org/` placeholders in deployable manifests, and
-   requires a **per-file** `# templated-with: envsubst` marker for any `${...}`
-   token. Files named `*.example.yaml` are documentation and are exempt from
-   the placeholder check. `ALLOW_DEPLOY_PLACEHOLDERS=1 make lint` is an explicit
-   escape hatch for linting raw template sources only.
+   `sha256:` digests, `your-org/` placeholders and literal example domains in
+   deployable manifests, and requires a **per-file**
+   `# templated-with: envsubst` marker for any `${...}` token. Files named
+   `*.example.yaml` are documentation and are exempt from the placeholder check.
+   `ALLOW_DEPLOY_PLACEHOLDERS=1 make lint` is an explicit escape hatch for
+   linting raw template sources only.
 2. Create `camel-kafka-secrets` from External Secrets, Sealed Secrets or a CSI
    secret store. **`secret.example.yaml` is documentation only: never apply
    it.** Its `replace-with-*` values are deliberately non-deployable and the
    application rejects them at startup outside local/dev profiles.
-3. Update the host and TLS secret in `deploy/kubernetes/ingress.yaml`.
+3. Create or refresh the `camel-kafka-tls` TLS secret for the public hostname.
+   The ingress references it by name; never commit certificate material.
 4. Point `KAFKA_BROKERS` in `deploy/kubernetes/configmap.properties` at your
    managed Kafka bootstrap endpoint and set `TRUSTED_PROXY_RANGES` to the
    ingress CIDRs.
-5. Apply everything with one command (the Namespace is part of the
-   kustomization, so no separate namespace apply is needed):
+5. Set `INGRESS_HOST` and apply. The command below renders the ingress into a
+   temporary copy of the kustomization, so `kubectl apply -k` sees a concrete
+   host while the tracked template stays unchanged:
 
    ```bash
-   kubectl apply -k deploy/kubernetes
+   export INGRESS_HOST="events.your-company.com"   # replace with your public DNS name
+   : "${INGRESS_HOST:?set INGRESS_HOST to the public DNS name}"
+   render_dir="$(mktemp -d)"
+   trap 'rm -rf "${render_dir}"' EXIT
+   cp -R deploy/kubernetes/. "${render_dir}/"
+   envsubst '${INGRESS_HOST}' < deploy/kubernetes/ingress.yaml \
+     > "${render_dir}/ingress.yaml"
+   kubectl apply -k "${render_dir}"
    ```
+
+   The equivalent non-mutating pipeline, if you prefer not to stage a copy:
+
+   ```bash
+   kubectl kustomize deploy/kubernetes \
+     | envsubst '${INGRESS_HOST}' \
+     | kubectl apply -f -
+   ```
+
+   Both forms expand only `${INGRESS_HOST}`. The ingress is invalid without a
+   real hostname, so an unset or empty value fails closed instead of deploying
+   a placeholder. The Namespace is part of the kustomization, so no separate
+   namespace apply is needed.
 
 The deployment runs the `prod` Spring profile, which:
 
@@ -123,6 +154,20 @@ narrowed to your node CIDRs.
 (8080) is referenced there. Prometheus uses `deploy/kubernetes/servicemonitor.yaml`
 against the `management` port. Do not add an ingress path for `/actuator`.
 
+### Session affinity and shared state
+
+The ingress sets nginx cookie affinity (`affinity: cookie`,
+`affinity-mode: persistent`) with an HttpOnly, Secure, `SameSite=Lax` cookie
+scoped to `/` and a 30-minute lifetime. A browser therefore stays on the same
+replica for the life of its dashboard session instead of being routed randomly
+across replicas on every request.
+
+This is **not** shared session storage. Spring Security sessions, idempotency,
+rate limiting and login lockout remain in-memory and per pod. A rolling update,
+eviction or scale event can still log users out or reset those counters. Use
+Spring Session backed by Redis/DB (and shared idempotency/lockout stores) if
+sessions or those limits must survive across replicas.
+
 ### Secrets
 
 Preferred options:
@@ -131,9 +176,13 @@ Preferred options:
 2. Sealed Secrets with encrypted manifests committed.
 3. Cloud CSI secret-store driver.
 
+Rotate secrets on a schedule and after any suspected exposure. The committed
+`secret.example.yaml` is documentation only; it contains no real credential
+values and must never be applied.
+
 `SECURITY.md` and the residual-risk table in the main README describe accepted
-limitations (per-replica idempotency/lockout, local DLQ fallback, optional
-OIDC).
+limitations (per-replica idempotency/lockout/sessions, local DLQ fallback,
+optional OIDC).
 
 ## Required secrets
 
@@ -143,10 +192,22 @@ At minimum, provide:
 - `APP_SECURITY_ADMIN_PASSWORD`
 - `APP_SECURITY_USER_USERNAME`
 - `APP_SECURITY_USER_PASSWORD`
-- `KAFKA_SASL_JAAS_CONFIG`
+- `KAFKA_SASL_JAAS_CONFIG` using
+  `org.apache.kafka.common.security.scram.ScramLoginModule` for
+  `SCRAM-SHA-512` over `SASL_SSL`
 
 Use External Secrets, Vault, AWS Secrets Manager or your cloud secret manager
-instead of committing the example secret.
+instead of committing the example secret. Keep `KAFKA_SASL_MECHANISM` in
+`configmap.properties` set to `SCRAM-SHA-512` and rotate the SCRAM credentials
+regularly.
+
+### Audit and security logs
+
+Application logs are structured JSON on stdout, including the `security.audit`
+logger and authentication failure/lockout events. Ship stdout to an
+append-only log platform or SIEM with an explicit retention period, and alert on
+repeated login failures, lockouts, `429` spikes, CSRF failures and DLQ replay
+requests. Kubernetes pod logs alone are not a durable audit trail.
 
 ## Kafka
 
@@ -154,7 +215,7 @@ For production, use a managed or highly available Kafka cluster:
 
 - replication factor 3,
 - min in-sync replicas 2,
-- SASL_SSL and ACLs,
+- SASL_SSL with SCRAM-SHA-512 and ACLs,
 - pre-created topics and DLQ,
 - Schema Registry if event schemas are managed.
 
