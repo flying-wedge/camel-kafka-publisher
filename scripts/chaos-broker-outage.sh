@@ -15,8 +15,10 @@ READY_TIMEOUT="${READY_TIMEOUT:-120}"
 # Publish requests must fail well below the 55 s ingress/proxy timeout. The
 # curl deadline is deliberately higher than the latency assertion so a slow
 # response produces a clear message instead of an empty result.
-CURL_MAX_TIME="${CURL_MAX_TIME:-15}"
-MAX_LATENCY_SECONDS="${MAX_LATENCY_SECONDS:-10}"
+CURL_MAX_TIME="${CURL_MAX_TIME:-20}"
+# The producer max.block.ms is 10 s; allow a small scheduling/HTTP overhead
+# while remaining far below the 55 s ingress timeout.
+MAX_LATENCY_SECONDS="${MAX_LATENCY_SECONDS:-15}"
 
 fail() {
     printf '[chaos] FAIL: %s\n' "$*" >&2
