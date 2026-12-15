@@ -17,6 +17,7 @@
 
 package com.example.camelkafka.unit;
 
+import com.example.camelkafka.config.SecurityHardeningProperties;
 import com.example.camelkafka.observability.CspNonceFilter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,7 +45,33 @@ class CspNonceFilterTest {
         assertThat(response.getHeader(CspNonceFilter.HEADER_NAME))
                 .contains("script-src 'self' 'nonce-" + nonce + "'")
                 .contains("object-src 'none'")
-                .contains("frame-ancestors 'none'");
+                .contains("frame-ancestors 'none'")
+                .doesNotContain("upgrade-insecure-requests");
+    }
+
+    @Test
+    @DisplayName("Includes upgrade-insecure-requests only when hardening enables it")
+    void includesUpgradeInsecureRequestsWhenEnabled() throws Exception {
+        SecurityHardeningProperties properties = new SecurityHardeningProperties();
+        properties.setCspUpgradeInsecureRequests(true);
+        MockHttpServletRequest enabledRequest = new MockHttpServletRequest("GET", "/login");
+        MockHttpServletResponse enabledResponse = new MockHttpServletResponse();
+
+        new CspNonceFilter(properties).doFilter(enabledRequest, enabledResponse, new MockFilterChain());
+
+        assertThat(enabledResponse.getHeader(CspNonceFilter.HEADER_NAME))
+                .contains("script-src 'self' 'nonce-"
+                        + enabledRequest.getAttribute(CspNonceFilter.NONCE_ATTRIBUTE) + "'")
+                .contains("upgrade-insecure-requests");
+
+        properties.setCspUpgradeInsecureRequests(false);
+        MockHttpServletRequest disabledRequest = new MockHttpServletRequest("GET", "/login");
+        MockHttpServletResponse disabledResponse = new MockHttpServletResponse();
+
+        new CspNonceFilter(properties).doFilter(disabledRequest, disabledResponse, new MockFilterChain());
+
+        assertThat(disabledResponse.getHeader(CspNonceFilter.HEADER_NAME))
+                .doesNotContain("upgrade-insecure-requests");
     }
 
     @Test

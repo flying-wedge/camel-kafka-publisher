@@ -60,6 +60,8 @@ class LoginUiIntegrationTest {
         MvcResult result = mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Frame-Options", "DENY"))
+                .andExpect(header().string("Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains"))
                 .andExpect(header().string("Referrer-Policy", "no-referrer"))
                 .andExpect(header().string("Permissions-Policy",
                         "camera=(), microphone=(), geolocation=(), payment=()"))

@@ -69,6 +69,17 @@ class DeploymentConfigurationTest {
     }
 
     @Test
+    @DisplayName("Docker runtime image is digest-pinned and applies Ubuntu security updates")
+    void dockerRuntimeImageIsPinnedAndPatched() throws IOException {
+        String dockerfile = read("Dockerfile");
+
+        assertThat(dockerfile)
+                .contains("eclipse-temurin:21-jre-jammy@sha256:")
+                .contains("apt-get -y upgrade")
+                .contains("USER 999:999");
+    }
+
+    @Test
     @DisplayName("Ingress never routes actuator paths and the management port is separate")
     void ingressDoesNotExposeManagement() throws IOException {
         String ingress = read("deploy/kubernetes/ingress.yaml");

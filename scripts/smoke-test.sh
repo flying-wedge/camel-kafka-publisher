@@ -30,7 +30,7 @@ fail() {
 
 log "waiting for readiness at ${MANAGEMENT_URL} (timeout ${READY_TIMEOUT}s)"
 deadline=$((SECONDS + READY_TIMEOUT))
-until curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null | grep -q '"status":"UP"'; do
+until grep -q '"status":"UP"' <<<"$(curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null)"; do
     if (( SECONDS >= deadline )); then
         fail "readiness did not become UP within ${READY_TIMEOUT}s"
     fi
@@ -50,7 +50,7 @@ log "publish accepted"
 
 # The Kafka round trip is the point of this test. If the broker is not part of
 # the running Compose project, fail loudly instead of silently skipping.
-docker compose ps --status running kafka 2>/dev/null | grep -q 'kafka' \
+grep -q 'kafka' <<<"$(docker compose ps --status running kafka 2>/dev/null)" \
     || fail "kafka is not running in the Compose project '${COMPOSE_PROJECT}'"
 
 log "waiting for ${CORRELATION_ID} on topic ${SMOKE_TOPIC}"
