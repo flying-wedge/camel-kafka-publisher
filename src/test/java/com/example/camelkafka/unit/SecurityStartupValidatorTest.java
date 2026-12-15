@@ -148,6 +148,111 @@ class SecurityStartupValidatorTest {
     }
 
     @Test
+    @DisplayName("Rejects a __Host- session cookie when secure is false")
+    void rejectsHostCookieWithoutSecureFlag() {
+        SecurityProperties properties = properties("admin", "admin123", "user", "user123");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("local");
+        environment.setProperty("server.servlet.session.cookie.name", "__Host-CKSESSION");
+        environment.setProperty("server.servlet.session.cookie.secure", "false");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("secure=true");
+    }
+
+    @Test
+    @DisplayName("Rejects a __Host- session cookie with a non-root path or domain")
+    void rejectsInvalidHostCookieAttributes() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("management.server.port", "8081");
+        environment.setProperty("server.port", "8080");
+        environment.setProperty("server.servlet.session.cookie.name", "__Host-CKSESSION");
+        environment.setProperty("server.servlet.session.cookie.secure", "true");
+        environment.setProperty("server.servlet.session.cookie.path", "/admin");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cookie.path=/");
+
+        environment.setProperty("server.servlet.session.cookie.path", "/");
+        environment.setProperty("server.servlet.session.cookie.domain", "example.com");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not configure");
+    }
+
+    @Test
+    @DisplayName("Rejects empty or unprefixed production session cookie names")
+    void rejectsInsecureProductionCookieNames() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("management.server.port", "8081");
+        environment.setProperty("server.port", "8080");
+        environment.setProperty("server.servlet.session.cookie.secure", "true");
+        environment.setProperty("server.servlet.session.cookie.name", " ");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not be empty");
+
+        environment.setProperty("server.servlet.session.cookie.name", "JSESSIONID");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("__Host- or __Secure- prefix");
+    }
+
+    @Test
+    @DisplayName("Accepts hardened production and local session cookie defaults")
+    void acceptsSecureSessionCookieDefaults() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment production = new MockEnvironment();
+        production.setActiveProfiles("prod");
+        production.setProperty("management.server.port", "8081");
+        production.setProperty("server.port", "8080");
+        production.setProperty("server.servlet.session.cookie.name", "__Host-CKSESSION");
+        production.setProperty("server.servlet.session.cookie.path", "/");
+        production.setProperty("server.servlet.session.cookie.secure", "true");
+
+        assertThatCode(() -> new SecurityStartupValidator(properties, production).afterPropertiesSet())
+                .doesNotThrowAnyException();
+
+        SecurityProperties localProperties = properties("admin", "admin123", "user", "user123");
+        MockEnvironment local = new MockEnvironment();
+        local.setActiveProfiles("local");
+        local.setProperty("server.servlet.session.cookie.name", "JSESSIONID");
+        local.setProperty("server.servlet.session.cookie.secure", "false");
+
+        assertThatCode(() -> new SecurityStartupValidator(localProperties, local).afterPropertiesSet())
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("Rejects unprefixed session cookies outside local development profiles")
+    void rejectsUnprefixedCookieOutsideLocalProfiles() {
+        SecurityProperties properties = properties("admin", "a-very-long-random-password",
+                "publisher", "another-long-random-password");
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("qa");
+        environment.setProperty("management.server.port", "8081");
+        environment.setProperty("server.port", "8080");
+        environment.setProperty("server.servlet.session.cookie.name", "JSESSIONID");
+        environment.setProperty("server.servlet.session.cookie.secure", "true");
+
+        assertThatThrownBy(() -> new SecurityStartupValidator(properties, environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("__Host- or __Secure- prefix");
+    }
+
+    @Test
     @DisplayName("Rejects duplicate usernames")
     void rejectsDuplicateUsernames() {
         SecurityProperties properties = properties("same", "a-very-long-random-password",
