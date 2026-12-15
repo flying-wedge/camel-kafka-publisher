@@ -28,7 +28,7 @@
         <swagger-annotations.version>3.0.0</swagger-annotations.version>
         <skipDockerTests>false</skipDockerTests>
         <excludedGroups>browser</excludedGroups>
-        <camel.version>4.23.0</camel.version>
+        <camel.version>4.24.0</camel.version>
         <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
         <springdoc.version>3.2.1</springdoc.version>
         <testcontainers.version>1.21.4</testcontainers.version>
