@@ -1,7 +1,10 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint release-check browser load
+BROWSER ?= chromium
+BROWSER_TESTS = $(if $(filter firefox,$(BROWSER)),DashboardBrowserTest,*BrowserTest)
+
+.PHONY: help verify verify-java21 verify-java27 build up down logs smoke chaos clean security-scan lint release-check browser browser-engine browser-all browser-test mutation load
 
 help:
 	@echo "Targets:"
@@ -16,8 +19,11 @@ help:
 	@echo "  down          Stop the stack and remove containers, networks and volumes"
 	@echo "  security-scan Run OWASP Dependency-Check (CVSS >= 7 gate)"
 	@echo "  lint          Run shellcheck, hadolint, kubeconform, kube-linter and placeholder checks"
-	@echo "  release-check Verify release prerequisites (security contact and ingress host)"
-	@echo "  browser       Run the opt-in Playwright dashboard test"
+	@echo "  release-check Verify release prerequisites (vulnerability reporting and ingress host)"
+	@echo "  browser       Run the opt-in Playwright dashboard test (chromium)"
+	@echo "  browser-engine Run browser tests with BROWSER=chromium|firefox|webkit"
+	@echo "  browser-all   Install chromium/firefox/webkit and run tests on each"
+	@echo "  mutation      Run opt-in PIT mutation testing for security/config code"
 	@echo "  load          Run the optional k6 publish load test (requires k6)"
 	@echo "  clean         Remove Maven build output"
 
@@ -67,7 +73,27 @@ release-check:
 
 browser:
 	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
-	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='*BrowserTest' test
+	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='*BrowserTest' -Dbrowser=chromium test
+
+browser-engine:
+	@case "$(BROWSER)" in \
+		chromium|firefox|webkit) ;; \
+		*) echo "Unsupported BROWSER=$(BROWSER); use chromium, firefox or webkit" >&2; exit 1 ;; \
+	esac
+	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install $(BROWSER)"
+	$(MAKE) browser-test BROWSER=$(BROWSER)
+
+browser-all:
+	./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium firefox webkit"
+	$(MAKE) browser-test BROWSER=chromium
+	$(MAKE) browser-test BROWSER=webkit
+	$(MAKE) browser-test BROWSER=firefox
+
+browser-test:
+	./mvnw -DexcludedGroups= -Dgroups=browser -Dtest='$(BROWSER_TESTS)' -Dbrowser=$(BROWSER) test
+
+mutation:
+	./mvnw -B -ntp -Pmutation-testing org.pitest:pitest-maven:mutationCoverage
 
 load:
 	k6 run -e BASE_URL=$${BASE_URL:-http://localhost:8080} scripts/load-test.js

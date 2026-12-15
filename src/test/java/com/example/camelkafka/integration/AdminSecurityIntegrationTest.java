@@ -43,6 +43,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -123,7 +124,9 @@ class AdminSecurityIntegrationTest {
     @WithMockUser(username = "admin_user", roles = {"ADMIN"})
     void adminUserAccessToAdminMetricsApiAllowed() throws Exception {
         mockMvc.perform(get("/api/v1/admin/metrics"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(header().string("Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains"));
     }
 
     @Test

@@ -47,6 +47,9 @@ public class SecurityHardeningProperties {
     /** Whether the admin API may reset the in-memory metrics. */
     private boolean allowMetricsReset = true;
 
+    /** Whether the CSP includes {@code upgrade-insecure-requests} (production only). */
+    private boolean cspUpgradeInsecureRequests = false;
+
     /**
      * CIDR ranges of reverse proxies whose forwarded headers are trusted.
      * Empty by default, so forwarded headers are ignored entirely.
@@ -143,6 +146,24 @@ public class SecurityHardeningProperties {
      */
     public void setAllowMetricsReset(boolean allowMetricsReset) {
         this.allowMetricsReset = allowMetricsReset;
+    }
+
+    /**
+     * Returns whether the CSP directs browsers to upgrade insecure requests.
+     *
+     * @return {@code true} when {@code upgrade-insecure-requests} is included
+     */
+    public boolean isCspUpgradeInsecureRequests() {
+        return cspUpgradeInsecureRequests;
+    }
+
+    /**
+     * Sets whether the CSP directs browsers to upgrade insecure requests.
+     *
+     * @param cspUpgradeInsecureRequests whether to include the directive
+     */
+    public void setCspUpgradeInsecureRequests(boolean cspUpgradeInsecureRequests) {
+        this.cspUpgradeInsecureRequests = cspUpgradeInsecureRequests;
     }
 
     /**

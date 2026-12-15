@@ -7,10 +7,12 @@
 #
 # Prometheus Operator CRs (ServiceMonitor/PodMonitor) are validated against
 # the Datree CRDs-catalog registry instead of being skipped as "unknown kinds".
+# The ingress is an envsubst template, not a concrete host, and is checked for
+# its per-file template marker below.
 #
 # `--release-check` is a lightweight, tool-free mode used by the release
-# workflow: it refuses to publish while SECURITY.md still has the placeholder
-# reporting address.
+# workflow: it refuses to publish unless SECURITY.md documents GitHub private
+# vulnerability reporting and the ingress has no literal example-domain host.
 #
 set -euo pipefail
 
@@ -18,16 +20,22 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${root}"
 
 if [[ "${1:-}" == "--release-check" ]]; then
-    echo "[lint] release readiness: security contact"
-    if grep -qF 'security-contact@your-domain.invalid' SECURITY.md; then
-        echo "SECURITY.md still contains the placeholder reporting address." >&2
-        echo "Replace security-contact@your-domain.invalid with a monitored mailbox before releasing." >&2
+    echo "[lint] release readiness: vulnerability reporting"
+    if ! grep -qiE 'security/advisories|Report a vulnerability' SECURITY.md; then
+        echo "SECURITY.md does not document GitHub private vulnerability reporting." >&2
+        echo "Document the repository's Security Advisories 'Report a vulnerability' flow before releasing." >&2
         exit 1
     fi
     echo "[lint] release readiness: ingress host"
-    if grep -qF 'example.com' deploy/kubernetes/ingress.yaml; then
-        echo "deploy/kubernetes/ingress.yaml still uses an example.com host." >&2
-        echo "Set the public hostname before releasing." >&2
+    ingress="deploy/kubernetes/ingress.yaml"
+    if grep -qiE 'example\.(com|org|net)' "${ingress}"; then
+        echo "${ingress} still uses a literal example-domain host." >&2
+        echo "Use the \${INGRESS_HOST} template variable and supply the public hostname at deploy time." >&2
+        exit 1
+    fi
+    if grep -qE '\$\{[A-Z_]+\}' "${ingress}" \
+        && ! grep -qF '# templated-with: envsubst' "${ingress}"; then
+        echo "${ingress} uses template variables without '# templated-with: envsubst'." >&2
         exit 1
     fi
     echo "[lint] release readiness check passed"
@@ -58,9 +66,10 @@ kubeconform -strict -summary \
     -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{ .Group }}/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json' \
     deploy/kubernetes/*.yaml
 
-echo "[lint] kube-linter (concrete manifests)"
-# The Kustomize `images` transformer supplies the real digest at deploy time;
-# the committed manifests are concrete and need no substitution before linting.
+echo "[lint] kube-linter (schemas and deployment policy)"
+# Kustomize supplies the real image digest at deploy time. The ingress is an
+# envsubst template with its own marker, so lint the template source rather
+# than requiring a rendered copy in the tree.
 kube-linter lint deploy/kubernetes --config deploy/.kube-linter.yaml
 
 echo "[lint] deployment placeholders"
@@ -77,7 +86,7 @@ else
         case "${file}" in
             *.example.yaml) continue ;;
         esac
-        matches="$(grep -nE 'replace-with-|sha256:0{64}|your-org/' "${file}" || true)"
+        matches="$(grep -nEi 'replace-with-|sha256:0{64}|your-org/|example\.(com|org|net)' "${file}" || true)"
         if [[ -n "${matches}" ]]; then
             placeholder_hits+="${file}:${matches}"$'\n'
         fi
@@ -91,7 +100,7 @@ else
     if [[ -n "${placeholder_hits}" ]]; then
         echo "Unresolved deployment placeholders:" >&2
         echo "${placeholder_hits}" >&2
-        echo "Substitute the image digest and credentials before deploying (see deploy/README.md)." >&2
+        echo "Substitute the template variables and credentials before deploying (see deploy/README.md)." >&2
         exit 1
     fi
     if [[ -n "${marker_hits}" ]]; then

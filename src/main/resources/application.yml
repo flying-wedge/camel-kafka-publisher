@@ -9,6 +9,7 @@ server:
   servlet:
     session:
       cookie:
+        name: ${SESSION_COOKIE_NAME:JSESSIONID}
         http-only: true
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
         secure: ${SESSION_COOKIE_SECURE:true}
