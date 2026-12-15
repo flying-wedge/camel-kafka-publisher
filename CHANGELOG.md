@@ -18,6 +18,10 @@
 - Strict topic allowlist and no topic interpolation into endpoint URIs (S11).
 - Swagger only in local/dev, stricter headers, external CSS, less sensitive
   logging (S12).
+- Private vulnerability reporting through GitHub Security Advisories; no
+  placeholder security mailbox.
+- Production Kafka template defaults to SASL_SSL with SCRAM-SHA-512 instead of
+  PLAIN.
 
 ### Reliability
 
@@ -27,14 +31,23 @@
 - Route-level health, cached connectivity and startup preflight (A4).
 - Graceful shutdown aligned across JVM, Kafka, Kubernetes and ingress (A5).
 - OpenTelemetry tracing profile, Prometheus alerts, Grafana dashboard (A6/A7).
+- Kubernetes ingress host is an envsubst template with nginx cookie affinity
+  for multi-replica dashboard sessions; shared sessions remain an operator
+  decision.
 
 ### Verification and supply chain
 
 - Real-broker Testcontainers test can no longer silently skip in CI (V1).
 - Deeper Checkstyle/PMD/SpotBugs/Javadoc, dependency analysis, RAT, Semgrep,
-  IaC/container/shell lint and a Playwright dashboard test (V2, V4, V6).
+  IaC/container/shell lint and Playwright desktop/mobile coverage (V2, V4, V6).
+- Playwright Chromium, WebKit and Firefox matrix plus a browser-driven
+  real-Kafka publish test.
+- OWASP ZAP baseline DAST and a scheduled PIT mutation-testing job for the
+  security/config packages.
 - Reproducible builds, pinned plugins/actions, Maven wrapper checksum,
-  digest-pinned images, CycloneDX SBOM and vulnerability scans (V3, V6).
+  digest-pinned images, CycloneDX SBOM and vulnerability scans (V3, V6). The
+  runtime image applies Ubuntu security updates and the pinned base digest was
+  refreshed for CVE-2026-136270.
 - Kubernetes ingress, probes, NetworkPolicy, ServiceMonitor, security context
   and priority class hardening.
 - Apache-2.0 LICENSE/NOTICE and governance files.

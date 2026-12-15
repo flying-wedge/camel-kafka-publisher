@@ -49,7 +49,7 @@ publish() {
 
 printf '[chaos] waiting for application readiness\n'
 readiness_deadline=$((SECONDS + READY_TIMEOUT))
-until curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null | grep -q '"status":"UP"'; do
+until grep -q '"status":"UP"' <<<"$(curl -fsS "${MANAGEMENT_URL}/actuator/health/readiness" 2>/dev/null)"; do
     (( SECONDS < readiness_deadline )) || fail "application did not become ready within ${READY_TIMEOUT}s"
     sleep 2
 done

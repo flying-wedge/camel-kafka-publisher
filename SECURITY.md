@@ -2,23 +2,28 @@
 
 ## Reporting a vulnerability
 
-> **⚠️ CONFIGURATION REQUIRED BEFORE USE — THIS REPOSITORY IS NOT
-> RELEASE-READY AS SHIPPED.** The address below is a deliberately non-working
-> placeholder on the reserved `.invalid` domain. Replace
-> `security-contact@your-domain.invalid` with a monitored security mailbox
-> before publishing, deploying or announcing this project. The release gate
-> (`./scripts/lint-infra.sh --release-check`, run by `.github/workflows/release.yml`)
-> fails while this placeholder remains, so no release can be published with a
-> broken reporting address.
+Do not open a public issue for a suspected vulnerability.
 
-Do not open a public issue for a suspected vulnerability. Email the
-maintainers at **security-contact@your-domain.invalid** (PLACEHOLDER — replace
-before use) with:
+Report it privately through GitHub's private vulnerability reporting on this
+repository:
+
+1. Open the repository's **Security** tab.
+2. Select **Report a vulnerability** (GitHub Security Advisories), or open
+   <https://github.com/flying-wedge/camel-kafka-publisher/security/advisories/new>.
+
+This opens a private advisory visible only to you and the repository
+maintainers. Include:
 
 - affected version or commit,
 - a minimal reproduction,
 - impact assessment, and
 - any suggested fix.
+
+If GitHub private vulnerability reporting is unavailable to you, open a minimal
+public issue asking the maintainers for a private contact channel; do not
+include vulnerability details or exploit steps in a public issue. If the
+maintainers later publish a monitored security mailbox, it will be listed here.
+Do not send sensitive details to an unverified address.
 
 You will receive an acknowledgement within three business days. Please allow
 time for a coordinated disclosure before publishing details.
@@ -41,11 +46,17 @@ upgraded by moving to the latest Spring Boot/Apache Camel patch releases.
 - Uploaded/validated fields are bounded; correlation IDs must match
   `^[A-Za-z0-9._:-]{1,128}$`; dashboard data is rendered with DOM text nodes,
   not `innerHTML`.
-- Dependency, SBOM, static-analysis, IaC and container scans run in CI.
+- Vulnerabilities are reported privately through GitHub Security Advisories;
+  do not disclose them in public issues.
+- OIDC protects the machine API; the browser dashboard still uses the local
+  user store. Put the dashboard behind ingress SSO/VPN or add an OAuth2 client
+  login flow when browser SSO is required.
+- Dependency, SBOM, static-analysis, IaC, DAST and container scans run in CI.
 
 ## Residual risks
 
 See the "Residual risk" section of `README.md`. In summary: the default
 idempotency store is process-local, the DLQ fallback is a local file store,
-rate limiting and login lockout are per instance, and Schema Registry support is
-not implemented.
+rate limiting and login lockout are per instance, HTTP sessions are per pod
+(sticky ingress affinity only reduces cross-replica routing), and Schema
+Registry support is not implemented.

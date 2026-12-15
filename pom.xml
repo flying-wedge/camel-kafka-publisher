@@ -833,6 +833,55 @@
     </build>
 
     <profiles>
+        <!-- Opt-in only; never active by default. Run with:
+             ./mvnw -B -ntp -Pmutation-testing org.pitest:pitest-maven:mutationCoverage -->
+        <profile>
+            <id>mutation-testing</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.pitest</groupId>
+                        <artifactId>pitest-maven</artifactId>
+                        <version>1.31.0</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.pitest</groupId>
+                                <artifactId>pitest-junit5-plugin</artifactId>
+                                <version>1.2.3</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <targetClasses>
+                                <param>com.example.camelkafka.security.*</param>
+                                <param>com.example.camelkafka.config.Security*</param>
+                            </targetClasses>
+                            <!-- Keep the mutation run on tests that exercise the
+                                 security/config classes only. Camel route tests
+                                 need their own full Camel/Spring fixture and are
+                                 not part of this security mutation scope. -->
+                            <targetTests>
+                                <param>com.example.camelkafka.unit.Security*Test</param>
+                                <param>com.example.camelkafka.unit.Login*Test</param>
+                                <param>com.example.camelkafka.unit.Authentication*Test</param>
+                                <param>com.example.camelkafka.unit.ClientIp*Test</param>
+                                <param>com.example.camelkafka.unit.ApiThrottle*Test</param>
+                                <param>com.example.camelkafka.unit.RequestProtectionFilterTest</param>
+                                <param>com.example.camelkafka.unit.CspNonce*Test</param>
+                                <param>com.example.camelkafka.unit.HardeningCoverageTest</param>
+                                <param>com.example.camelkafka.unit.ScopedDetailsBranchTest</param>
+                                <param>com.example.camelkafka.unit.ConfigurationPropertiesTest</param>
+                            </targetTests>
+                            <outputFormats>
+                                <outputFormat>HTML</outputFormat>
+                                <outputFormat>XML</outputFormat>
+                            </outputFormats>
+                            <timestampedReports>false</timestampedReports>
+                            <threads>4</threads>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <profile>
             <id>security-scan</id>
             <build>
