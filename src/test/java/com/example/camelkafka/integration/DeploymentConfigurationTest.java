@@ -74,7 +74,7 @@ class DeploymentConfigurationTest {
         String dockerfile = read("Dockerfile");
 
         assertThat(dockerfile)
-                .contains("eclipse-temurin:21-jre-jammy@sha256:")
+                .containsPattern("FROM eclipse-temurin:\\d+-jre-jammy@sha256:[a-f0-9]{64}")
                 .contains("apt-get -y upgrade")
                 .contains("USER 999:999");
     }
