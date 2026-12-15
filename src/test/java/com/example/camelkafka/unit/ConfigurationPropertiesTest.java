@@ -52,6 +52,7 @@ class ConfigurationPropertiesTest {
         properties.setMaxRequestsPerMinute(1200);
         properties.setMaxRequestBytes(2048);
         properties.setAllowMetricsReset(false);
+        properties.setCspUpgradeInsecureRequests(true);
         properties.setTrustedProxyRanges(java.util.List.of("10.0.0.0/8"));
         properties.setLoginMaxAttempts(7);
 
@@ -59,7 +60,11 @@ class ConfigurationPropertiesTest {
         assertThat(properties.getMaxRequestsPerMinute()).isEqualTo(1200);
         assertThat(properties.getMaxRequestBytes()).isEqualTo(2048);
         assertThat(properties.isAllowMetricsReset()).isFalse();
+        assertThat(properties.isCspUpgradeInsecureRequests()).isTrue();
         assertThat(properties.getTrustedProxyRanges()).containsExactly("10.0.0.0/8");
         assertThat(properties.getLoginMaxAttempts()).isEqualTo(7);
+
+        properties.setCspUpgradeInsecureRequests(false);
+        assertThat(properties.isCspUpgradeInsecureRequests()).isFalse();
     }
 }

@@ -31,8 +31,11 @@ COPY ${JAR_PATH} /workspace/target/camel-kafka-publisher-release.jar
 # hadolint ignore=DL3006
 FROM ${JAR_SOURCE} AS jar-source
 
-# Digest-pinned runtime: eclipse-temurin:21-jre-jammy
-FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5
+# Digest-pinned runtime: eclipse-temurin:21-jre-jammy. The digest is refreshed
+# when the upstream tag moves; `apt-get upgrade` then applies the latest Ubuntu
+# security patches (for example glibc CVE-2026-136270) without waiting for a
+# new Temurin tag.
+FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c
 WORKDIR /app
 
 ARG APP_VERSION=1.0.0-SNAPSHOT
@@ -41,8 +44,13 @@ LABEL org.opencontainers.image.title="camel-kafka-publisher" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-# UID/GID 999 matches the Kubernetes securityContext (runAsUser/runAsGroup).
-RUN groupadd --system --gid 999 app \
+# Apply Ubuntu security updates, then create the runtime user. UID/GID 999
+# matches the Kubernetes securityContext (runAsUser/runAsGroup). The package
+# lists are removed so the layer stays small and reproducible.
+RUN DEBIAN_FRONTEND=noninteractive apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 999 app \
     && useradd --system --uid 999 --gid 999 --home-dir /app --shell /usr/sbin/nologin app \
     && mkdir -p /app/data/dlq \
     && chown -R 999:999 /app
