@@ -245,6 +245,8 @@ class SecurityConfigBranchTest {
                         response, (request, res) -> {
                             // headers are written before the rest of the chain
                         });
+                assertThat(response.getHeader("Strict-Transport-Security"))
+                        .isEqualTo("max-age=31536000; includeSubDomains");
                 assertThat(response.getHeader("Permissions-Policy"))
                         .isEqualTo("camera=(), microphone=(), geolocation=(), payment=()");
                 assertThat(response.getHeader("Cross-Origin-Opener-Policy")).isEqualTo("same-origin");
