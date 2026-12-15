@@ -1,3 +1,7 @@
+# Template source: substitute ${INGRESS_HOST} with the public DNS name at
+# deploy time. Kustomize does not expand environment variables; see
+# deploy/README.md for the safe render-and-apply flow.
+# templated-with: envsubst
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -11,14 +15,26 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "55"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "55"
     nginx.ingress.kubernetes.io/proxy-next-upstream: "error timeout http_502 http_503 http_504"
+    # Cookie affinity keeps one browser on one replica for its session.
+    # This improves UX for the in-memory admin session but does NOT provide
+    # shared sessions: a pod restart or scale event still ends that session.
+    # Use Spring Session with Redis/DB if cross-replica sessions are required.
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/affinity-mode: "persistent"
+    nginx.ingress.kubernetes.io/session-cookie-name: "camel_kafka_affinity"
+    nginx.ingress.kubernetes.io/session-cookie-path: "/"
+    nginx.ingress.kubernetes.io/session-cookie-http-only: "true"
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: "Lax"
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "1800"
 spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - events.example.com
+        - ${INGRESS_HOST}
       secretName: camel-kafka-tls
   rules:
-    - host: events.example.com
+    - host: ${INGRESS_HOST}
       http:
         paths:
           # Only the application port is exposed. /actuator and the management

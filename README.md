@@ -74,6 +74,10 @@ local profile. In every other profile supply `APP_SECURITY_ADMIN_USERNAME`,
 `APP_SECURITY_ADMIN_PASSWORD`, `APP_SECURITY_USER_USERNAME` and
 `APP_SECURITY_USER_PASSWORD` from a secret manager.
 
+Report suspected vulnerabilities privately through this repository's GitHub
+Security Advisories (**Security** tab → **Report a vulnerability**); never open
+a public issue containing exploit details. The full policy is in `SECURITY.md`.
+
 ---
 
 ## ⚙️ Externalized Configuration
@@ -95,7 +99,7 @@ Key groups:
 | Security | `APP_SECURITY_*_USERNAME`, `_PASSWORD`, `_ROLES` | `APP_SECURITY_ADMIN_PASSWORD=change-me` |
 | Request protection | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`, `MAX_REQUEST_BYTES`, `ALLOW_METRICS_RESET`, `TRUSTED_PROXY_RANGES`, `LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCKOUT_MS` | `TRUSTED_PROXY_RANGES=10.42.0.0/16` |
 | OIDC (optional) | `OIDC_ENABLED`, `OIDC_ISSUER_URI`, `OIDC_JWK_SET_URI`, `OIDC_AUDIENCES`, `OIDC_AUTHORITIES_CLAIM`, `OIDC_AUTHORITY_PREFIX` | `OIDC_ENABLED=true`, `OIDC_AUDIENCES=camel-api` |
-| URLs / OpenAPI | `APP_BASE_URL`, `APP_OPENAPI_TITLE`, `APP_CONTACT_*`, `APP_LICENSE_*`, `SPRINGDOC_*` | `APP_BASE_URL=https://events.example.com` |
+| URLs / OpenAPI | `APP_BASE_URL`, `APP_OPENAPI_TITLE`, `APP_CONTACT_*`, `APP_LICENSE_*`, `SPRINGDOC_*` | `APP_BASE_URL=https://events.your-company.com` |
 | Observability / UI | `OBSERVABILITY_CACHE_MS`, `UI_REFRESH_INTERVAL_MS` | `OBSERVABILITY_CACHE_MS=2000` |
 | Sessions | `SESSION_COOKIE_SAME_SITE`, `SESSION_COOKIE_SECURE`, `SERVER_ERROR_INCLUDE_MESSAGE` | `SESSION_COOKIE_SAME_SITE=strict` |
 | Management / logs / tracing | `MANAGEMENT_ENDPOINTS`, `LOG_LEVEL_*`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SAMPLING_PROBABILITY` | `SPRING_PROFILES_ACTIVE=prod,tracing` |
@@ -184,16 +188,18 @@ default so no consumer group is created in existing deployments or tests.
 | In-memory idempotency store is per replica | Pluggable `IdempotencyStore`; use a shared Redis/DB implementation for multi-replica duplicate suppression. At-least-once semantics remain. |
 | DLQ fallback is a local file store | Kubernetes uses an `emptyDir`; replace with a PVC or object-store-backed implementation for cross-pod durability. Alerting covers lost entries. |
 | Rate limiter and login lockout are per instance | Enforce global limits at the ingress/API gateway and use shared lockout storage for multi-replica deployments. |
-| OIDC is optional and disabled by default | Enable it with `OIDC_ENABLED=true`, issuer/JWK settings and `OIDC_AUDIENCES` when an IdP is available; Basic remains for machine clients. |
+| Dashboard HTTP sessions are in-memory per replica | nginx cookie affinity keeps a browser on one replica, but sessions are not shared; use Spring Session backed by Redis/DB for failover and pod-loss tolerance. |
+| OIDC is optional, disabled by default and protects the machine API only | Enable it with `OIDC_ENABLED=true`, issuer/JWK settings and `OIDC_AUDIENCES` when an IdP is available; Basic remains for machine clients. Protect the browser dashboard with ingress SSO/VPN or add an OAuth2 client login flow if browser SSO is required. |
 | No Schema Registry/Avro/Protobuf | JSON envelopes only. Add a schema registry profile and serializer before enforcing schemas. |
 | Management port is unauthenticated | Separated from the ingress, restricted by NetworkPolicy and `show-details: never`. Add Basic/mTLS at the monitoring layer if required. |
 | OTLP exporter is best-effort | Tracing is sampled and disabled by default; export failures never block publishing. |
 
 ## 🚀 Deployment
 
-- `Dockerfile` — multi-stage, digest-pinned bases, non-root UID/GID 999,
-  wildcard JAR copy, reproducible build timestamp, readiness healthcheck on
-  port 8081 and `MaxRAMPercentage=65`.
+- `Dockerfile` — multi-stage, digest-pinned builder and runtime bases, non-root
+  UID/GID 999, wildcard JAR copy, reproducible build timestamp, readiness
+  healthcheck on port 8081 and `MaxRAMPercentage=65`. Refresh the pinned runtime
+  digest (and rebuild) when upstream publishes base-image security updates.
 - `compose.yaml` — local Kafka (KRaft), topic bootstrap, app, and Prometheus
   with digest-pinned images. Management is published only on `127.0.0.1:8081`.
 - `scripts/smoke-test.sh` — readiness on the management port, publish/consume
@@ -201,13 +207,27 @@ default so no consumer group is created in existing deployments or tests.
 - `deploy/kubernetes/` — Namespace with restricted Pod Security labels,
   ConfigMap, Deployment (UID 999, read-only root filesystem, probes on the
   management port, 60-second grace period, kustomize-generated ConfigMap
-  name suffix), Service (separate management port), Ingress (no actuator paths,
-  55-second proxy timeouts), HPA (CPU plus a documented custom-metric option),
-  PDB, NetworkPolicy (Kafka 9092/9093/9094, OTLP, kubelet probes), ServiceMonitor
-  (the optional PodMonitor is excluded to avoid duplicate scrapes),
-  PriorityClass and ServiceAccount.
-- `deploy/README.md` — image build, Kubernetes secret requirements, digest
-  pinning, External/Sealed Secrets guidance and Kafka production guidance.
+  name suffix), Service (separate management port), Ingress as an envsubst
+  template for `${INGRESS_HOST}` with no actuator paths, 55-second proxy
+  timeouts and nginx cookie affinity for dashboard sessions, HPA (CPU plus a
+  documented custom-metric option), PDB, NetworkPolicy (Kafka
+  9092/9093/9094, OTLP, kubelet probes), ServiceMonitor (the optional PodMonitor
+  is excluded to avoid duplicate scrapes), PriorityClass and ServiceAccount.
+- `deploy/README.md` — image build, templated ingress render/apply flow,
+  Kubernetes secret requirements, digest pinning, External/Sealed Secrets
+  rotation and Kafka production guidance.
+
+Set `INGRESS_HOST` to the real public hostname and render the ingress before
+applying; `deploy/README.md` documents the safe `kubectl apply -k` flow. Sticky
+cookies improve dashboard routing across replicas but do not replace shared
+session storage.
+
+```bash
+export INGRESS_HOST="events.your-company.com"   # replace with your public DNS name
+kubectl kustomize deploy/kubernetes \
+  | envsubst '${INGRESS_HOST}' \
+  | kubectl apply -f -
+```
 
 See `deploy/README.md` for the cloud deployment steps.
 
@@ -367,7 +387,12 @@ Set `baseUrl` to `http://localhost:8080`. Publishing requires a Kafka broker; by
 | Management scrape fails | NetworkPolicy, `MANAGEMENT_PORT`, dedicated port validation | Allow the monitoring namespace to reach `8081`; never expose it through the public ingress. |
 | OIDC tokens rejected | `OIDC_AUDIENCES`, issuer, JWK set URI, `roles`/`scope` claim mapping | Configure the exact audience, issuer and authority prefix; startup fails if they are missing. |
 
-**Scaling limits:** idempotency, rate limiting and login lockout are in-memory and per replica. Use a shared Redis/DB implementation before scaling horizontally. The DLQ fallback is a local file; use a PVC or an external durable store if entries must survive pod rescheduling.
+**Scaling limits:** idempotency, rate limiting, login lockout and dashboard HTTP
+sessions are in-memory and per replica. nginx cookie affinity keeps a browser on
+one replica, but it does not share sessions. Use Spring Session backed by
+Redis/DB and shared idempotency/lockout stores before scaling horizontally. The
+DLQ fallback is a local file; use a PVC or an external durable store if entries
+must survive pod rescheduling.
 
 **Configuration checklist:** activate `prod` explicitly, supply strong secrets, set `MANAGEMENT_PORT` to a distinct port, set `TRUSTED_PROXY_RANGES`/`TRUSTED_PROXY_REGEX` to the exact ingress/node CIDRs, terminate TLS at the edge, and configure OIDC audiences if OIDC is enabled.
 
@@ -403,11 +428,16 @@ Security and reliability tests include:
 - login lockout, startup credential validation and management-port isolation;
 - circuit breaker, bulkhead, idempotency, DLQ fallback and replay;
 - bounded Micrometer/event/topic cardinality;
-- a Playwright test (tag `browser`, excluded from the default build) that logs
-  in, renders charts and fails on unexpected console or JavaScript errors;
-- a mobile Playwright test that exercises the landing page, login page and
-  dashboard at phone viewport sizes, including touch targets, table scrolling
-  and publisher validation.
+- a desktop Playwright suite (tag `browser`, excluded from the default build)
+  covering the landing page, login/logout, chart rendering, CSRF publisher
+  requests, XSS-safe rendering, CSP and axe accessibility checks without
+  unexpected console or JavaScript errors;
+- a mobile Playwright suite at 390×844 and 320×568 phone viewports covering
+  responsive grids, horizontal-overflow checks, 40 px touch targets, table
+  scrolling, publisher validation and the CSRF/logout journey;
+- the browser engine is selectable with `-Dbrowser=chromium|firefox|webkit`
+  (Chromium by default); `make browser-engine BROWSER=...` runs one engine and
+  `make browser-all` runs all three.
 
 ```bash
 ./mvnw clean verify                 # full local gate
@@ -443,18 +473,27 @@ The Maven Wrapper pins Maven 3.9.9 and its SHA-256 checksum.
 CI adds, in separate pinned jobs:
 
 - OSV-Scanner over the CycloneDX SBOM (`target/bom.json`) and OWASP
-  Dependency-Check, both run from a single `package` build;
+  Dependency-Check from a single `package` build; when the NVD secret is not
+  configured, a Trivy SBOM scan over the same SBOM runs instead so the gate is
+  never silently skipped;
 - CodeQL, dependency review, Trivy container scan and image SBOM;
 - Semgrep (local rules and the OWASP/security-audit registry), kubeconform
   with Prometheus Operator CRD schemas, kube-linter, hadolint, shellcheck,
   actionlint and Compose validation;
 - gitleaks secret scanning of the working tree and history;
-- the Playwright dashboard test;
+- a Playwright matrix: Chromium desktop/mobile plus a real-broker publish test,
+  WebKit desktop/mobile, and Firefox desktop;
+- an OWASP ZAP baseline DAST scan against the running Compose stack, with
+  reports uploaded as build artifacts;
 - the Compose smoke test — a stopped Kafka broker or an unreachable Prometheus
   is a hard failure, never a skip — always followed by `docker compose down -v`;
 - an opt-in broker-outage chaos job (`workflow_dispatch` only) that runs
   `make chaos` against the Compose stack and verifies fail-fast publishing plus
-  recovery without destabilizing normal PRs.
+  recovery without destabilizing normal PRs;
+- a nightly/manual PIT mutation-testing job for the security/config packages,
+  also available locally as
+  `./mvnw -Pmutation-testing org.pitest:pitest-maven:mutationCoverage` or
+  `make mutation`.
 
 ### Security gate thresholds
 
@@ -495,6 +534,7 @@ the Maven version (no `-SNAPSHOT`), the tagged commit has a successful
 `CI success` check, and its own full `verify` build and release-readiness checks
 pass. It builds the image from that verified jar (not a separate in-Docker
 build), generates a CycloneDX SBOM for that jar, attests both the jar and the
-image, and creates a GitHub Release. The release also fails while the
-`SECURITY.md` reporting address is still a placeholder — configure a monitored
-mailbox before tagging a release.
+image, and creates a GitHub Release. The release readiness check
+(`./scripts/lint-infra.sh --release-check`) also fails unless `SECURITY.md`
+documents GitHub private vulnerability reporting and the ingress contains no
+literal example-domain host.

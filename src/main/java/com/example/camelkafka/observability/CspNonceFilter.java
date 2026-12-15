@@ -17,10 +17,12 @@
 
 package com.example.camelkafka.observability;
 
+import com.example.camelkafka.config.SecurityHardeningProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -49,11 +51,23 @@ public class CspNonceFilter extends OncePerRequestFilter {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int NONCE_BYTES = 16;
 
+    private final boolean upgradeInsecureRequests;
+
     /**
-     * Creates the CSP nonce filter.
+     * Creates the CSP nonce filter without {@code upgrade-insecure-requests}.
      */
     public CspNonceFilter() {
-        // Spring instantiates this filter.
+        this.upgradeInsecureRequests = false;
+    }
+
+    /**
+     * Creates the CSP nonce filter using the configured hardening settings.
+     *
+     * @param properties hardening properties controlling the CSP directives
+     */
+    @Autowired
+    public CspNonceFilter(SecurityHardeningProperties properties) {
+        this.upgradeInsecureRequests = properties != null && properties.isCspUpgradeInsecureRequests();
     }
 
     /**
@@ -81,8 +95,8 @@ public class CspNonceFilter extends OncePerRequestFilter {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private static String buildPolicy(String nonce) {
-        return "default-src 'self'; "
+    private String buildPolicy(String nonce) {
+        String policy = "default-src 'self'; "
                 + "script-src 'self' 'nonce-" + nonce + "'; "
                 + "style-src 'self'; "
                 + "style-src-attr 'none'; "
@@ -93,5 +107,8 @@ public class CspNonceFilter extends OncePerRequestFilter {
                 + "object-src 'none'; "
                 + "frame-ancestors 'none'; "
                 + "worker-src 'none'";
+        return upgradeInsecureRequests
+                ? policy + "; upgrade-insecure-requests"
+                : policy;
     }
 }

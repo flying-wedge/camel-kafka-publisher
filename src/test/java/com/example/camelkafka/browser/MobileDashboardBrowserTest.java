@@ -20,9 +20,10 @@ package com.example.camelkafka.browser;
 import com.example.camelkafka.support.LocalKafkaBroker;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
-import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Request;
+import com.microsoft.playwright.Route;
 import com.microsoft.playwright.options.BoundingBox;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -33,13 +34,13 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.TestPropertySource;
 
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Mobile viewport functional test for the public landing page, login page and
- * admin dashboard.
+ * Mobile viewport functional tests for the public landing page, login page,
+ * admin dashboard, publisher and logout flow.
  *
  * <p>Tagged {@code browser} and excluded from the default build. CI installs
  * Chromium and runs it with {@code -DexcludedGroups= -Dgroups=browser}.</p>
@@ -66,10 +67,8 @@ class MobileDashboardBrowserTest {
     @Test
     @DisplayName("Landing, login and dashboard fit a phone viewport without horizontal overflow")
     void dashboardWorksOnAPhoneViewport() {
-        List<String> errors = new CopyOnWriteArrayList<>();
         try (Playwright playwright = Playwright.create();
-             Browser browser = playwright.chromium().launch(
-                     new BrowserType.LaunchOptions().setHeadless(true))) {
+             Browser browser = BrowserTestSupport.launch(playwright)) {
             Browser.NewContextOptions phone = new Browser.NewContextOptions()
                     .setViewportSize(390, 844)
                     .setDeviceScaleFactor(3)
@@ -79,23 +78,21 @@ class MobileDashboardBrowserTest {
 
             try (BrowserContext context = browser.newContext(phone)) {
                 Page page = context.newPage();
-                page.onConsoleMessage(message -> {
-                    if ("error".equals(message.type())) {
-                        errors.add(message.text());
-                    }
-                });
-                page.onPageError(errors::add);
+                List<String> errors = BrowserTestSupport.collectErrors(page);
 
                 String baseUrl = "http://localhost:" + port;
                 page.navigate(baseUrl + "/");
                 page.locator("#hero-title").waitFor();
-                assertThat(noHorizontalOverflow(page)).as("landing page has no horizontal overflow").isTrue();
-                assertThat(hasAccessibleStructure(page)).as("landing page accessibility structure").isTrue();
+                assertThat(BrowserTestSupport.noHorizontalOverflow(page))
+                        .as("landing page has no horizontal overflow").isTrue();
+                assertThat(BrowserTestSupport.hasAccessibleStructure(page))
+                        .as("landing page accessibility structure").isTrue();
                 AxeTestSupport.assertNoSeriousViolations(page);
                 assertThat(page.locator("a[href='/login']").first().isVisible()).isTrue();
 
                 page.navigate(baseUrl + "/login");
-                assertThat(hasAccessibleStructure(page)).as("login page accessibility structure").isTrue();
+                assertThat(BrowserTestSupport.hasAccessibleStructure(page))
+                        .as("login page accessibility structure").isTrue();
                 AxeTestSupport.assertNoSeriousViolations(page);
                 page.fill("#username", "admin");
                 page.fill("#password", "admin123");
@@ -103,12 +100,14 @@ class MobileDashboardBrowserTest {
                 page.waitForURL("**/admin/dashboard");
                 page.locator("#kpiTotalProcessed").waitFor();
                 page.locator("#eventsByTypeChart").waitFor();
-                assertThat(hasAccessibleStructure(page)).as("dashboard accessibility structure").isTrue();
+                assertThat(BrowserTestSupport.hasAccessibleStructure(page))
+                        .as("dashboard accessibility structure").isTrue();
                 AxeTestSupport.assertNoSeriousViolations(page);
 
-                assertThat(noHorizontalOverflow(page)).as("dashboard has no horizontal overflow").isTrue();
+                assertThat(BrowserTestSupport.noHorizontalOverflow(page))
+                        .as("dashboard has no horizontal overflow").isTrue();
                 assertThat(headerDirection(page)).isEqualTo("column");
-                assertThat(kpiColumnCount(page)).isEqualTo(1);
+                assertThat(BrowserTestSupport.columnCount(page, ".kpi-grid")).isEqualTo(1);
                 assertThat(page.locator("#refreshBtn").isVisible()).isTrue();
                 assertThat(page.locator("#autoRefreshCheckbox").isVisible()).isTrue();
                 assertThat(page.locator("#publishForm").isVisible()).isTrue();
@@ -134,9 +133,7 @@ class MobileDashboardBrowserTest {
                 page.locator("#publishAlert.alert-error").waitFor();
                 assertThat(page.locator("#publishAlert").textContent()).contains("Invalid JSON");
 
-                assertThat(errors).noneMatch(error -> error.contains("Content Security Policy"));
-                assertThat(errors).noneMatch(error -> error.contains("Refused to"));
-                assertThat(errors).as("unexpected browser console/page errors").isEmpty();
+                BrowserTestSupport.assertCleanBrowserErrors(errors);
             }
 
             try (BrowserContext small = browser.newContext(new Browser.NewContextOptions()
@@ -149,7 +146,8 @@ class MobileDashboardBrowserTest {
                 page.navigate("http://localhost:" + port + "/login");
                 page.locator("#username").waitFor();
 
-                assertThat(noHorizontalOverflow(page)).as("login page fits a 320px viewport").isTrue();
+                assertThat(BrowserTestSupport.noHorizontalOverflow(page))
+                        .as("login page fits a 320px viewport").isTrue();
                 assertThat(page.locator(".login-card").boundingBox().width)
                         .as("login card never exceeds the viewport")
                         .isLessThanOrEqualTo(320.0);
@@ -163,39 +161,90 @@ class MobileDashboardBrowserTest {
         }
     }
 
-    private static boolean hasAccessibleStructure(Page page) {
-        return Boolean.TRUE.equals(page.evaluate("""
-                () => {
-                  const h1Count = document.querySelectorAll('h1').length;
-                  const controls = Array.from(document.querySelectorAll('input,textarea,select'))
-                    .filter(el => el.type !== 'hidden');
-                  const controlsLabelled = controls.every(el =>
-                    el.labels && el.labels.length > 0 || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'));
-                  const actions = Array.from(document.querySelectorAll('button,a.btn'));
-                  const actionsNamed = actions.every(el =>
-                    (el.textContent || '').trim().length > 0 || el.getAttribute('aria-label'));
-                  const tabIndexSane = Array.from(document.querySelectorAll('[tabindex]'))
-                    .every(el => Number(el.getAttribute('tabindex')) <= 0);
-                  return h1Count === 1 && controlsLabelled && actionsNamed && tabIndexSane
-                    && !!document.querySelector('main');
-                }
-                """));
-    }
+    @Test
+    @DisplayName("Mobile publisher sends CSRF token, shows success and logs out cleanly")
+    void mobilePublisherAndLogoutJourneyWorks() {
+        try (Playwright playwright = Playwright.create();
+             Browser browser = BrowserTestSupport.launch(playwright);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions()
+                     .setViewportSize(390, 844)
+                     .setDeviceScaleFactor(3)
+                     .setIsMobile(true)
+                     .setHasTouch(true)
+                     .setUserAgent(IPHONE_USER_AGENT))) {
+            Page page = context.newPage();
+            List<String> errors = BrowserTestSupport.collectErrors(page);
+            String baseUrl = "http://localhost:" + port;
 
-    private static boolean noHorizontalOverflow(Page page) {
-        return Boolean.TRUE.equals(page.evaluate(
-                "() => document.documentElement.scrollWidth <= window.innerWidth + 1"));
+            BrowserTestSupport.login(page, baseUrl, "admin", "admin123");
+            page.waitForURL("**/admin/dashboard");
+            BrowserTestSupport.waitForDashboardRefresh(page);
+            page.uncheck("#autoRefreshCheckbox");
+
+            AtomicReference<String> publishMethod = new AtomicReference<>();
+            AtomicReference<String> publishCsrfHeader = new AtomicReference<>();
+            AtomicReference<String> publishBody = new AtomicReference<>();
+            page.route("**/admin/api/publish", route -> {
+                Request request = route.request();
+                publishMethod.set(request.method());
+                publishCsrfHeader.set(request.headers().entrySet().stream()
+                        .filter(entry -> entry.getKey().equalsIgnoreCase("X-CSRF-TOKEN"))
+                        .map(java.util.Map.Entry::getValue)
+                        .findFirst().orElse(null));
+                publishBody.set(request.postData());
+                route.fulfill(new Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("application/json")
+                        .setBody("{\"status\":\"SUCCESS\",\"topic\":\"events.payments\",\"durationMs\":9,"
+                                + "\"correlationId\":\"mobile-browser-correlation\",\"duplicate\":false}"));
+            });
+
+            page.click(".template-pill[data-template='PAYMENT_PROCESSED']");
+            assertThat(page.inputValue("#pubEventType")).isEqualTo("PAYMENT_PROCESSED");
+            assertThat(page.inputValue("#pubTopic")).isEqualTo("events.payments");
+            assertThat(page.inputValue("#pubKey")).isNotBlank();
+
+            page.click("#btnPublish");
+            page.locator("#publishAlert.alert-success").waitFor();
+            assertThat(page.locator("#publishAlert").textContent())
+                    .contains("Success!", "events.payments", "mobile-browser-correlation");
+            page.waitForFunction("() => !document.getElementById('btnPublish').disabled"
+                    + " && document.getElementById('btnPublishLabel').textContent"
+                    + " === 'Publish via Camel to Kafka'");
+            assertThat(page.locator("#btnPublish").isEnabled()).isTrue();
+            assertThat(page.locator("#btnPublishLabel").textContent())
+                    .isEqualTo("Publish via Camel to Kafka");
+
+            String csrfToken = page.locator("meta[name=_csrf]").getAttribute("content");
+            assertThat(publishMethod.get()).isEqualTo("POST");
+            assertThat(publishCsrfHeader.get()).isNotBlank().isEqualTo(csrfToken);
+            assertThat(publishBody.get())
+                    .contains("\"eventType\":\"PAYMENT_PROCESSED\"")
+                    .contains("\"topic\":\"events.payments\"")
+                    .contains("\"source\":\"admin-ui-console\"")
+                    .contains("\"paymentId\"");
+
+            assertThat(BrowserTestSupport.noHorizontalOverflow(page))
+                    .as("mobile dashboard remains overflow-free after publishing").isTrue();
+            BoundingBox publishButton = page.locator("#btnPublish").boundingBox();
+            assertThat(publishButton).isNotNull();
+            assertThat(publishButton.height).as("mobile publish touch target height")
+                    .isGreaterThanOrEqualTo(40.0);
+
+            page.click("header form[action='/logout'] button");
+            page.waitForURL("**/login?logout=true");
+            assertThat(page.locator(".alert-success").isVisible()).isTrue();
+            assertThat(page.locator(".alert-success").textContent()).contains("securely signed out");
+            assertThat(BrowserTestSupport.noHorizontalOverflow(page))
+                    .as("mobile logout confirmation fits the viewport").isTrue();
+            assertThat(BrowserTestSupport.hasAccessibleStructure(page))
+                    .as("logout confirmation accessibility structure").isTrue();
+            BrowserTestSupport.assertCleanBrowserErrors(errors);
+        }
     }
 
     private static String headerDirection(Page page) {
-        return (String) page.evaluate(
-                "() => getComputedStyle(document.querySelector('header')).flexDirection");
-    }
-
-    private static int kpiColumnCount(Page page) {
-        String columns = (String) page.evaluate(
-                "() => getComputedStyle(document.querySelector('.kpi-grid')).gridTemplateColumns");
-        return columns.trim().split("\\s+").length;
+        return BrowserTestSupport.computedStyle(page, "header", "flexDirection");
     }
 
     private static boolean activityTableScrolls(Page page) {

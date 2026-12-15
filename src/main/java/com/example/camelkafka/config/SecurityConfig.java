@@ -95,6 +95,7 @@ public class SecurityConfig {
 
     /** Custom response headers emitted by both filter chains. */
     private static final HeaderWriter CUSTOM_HEADERS = (request, response) -> {
+        response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
         response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
         response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
