@@ -30,7 +30,7 @@
         <excludedGroups>browser</excludedGroups>
         <camel.version>4.24.0</camel.version>
         <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
-        <springdoc.version>3.2.1</springdoc.version>
+        <springdoc.version>3.3.0</springdoc.version>
         <testcontainers.version>1.21.4</testcontainers.version>
         <jacoco.version>0.8.16</jacoco.version>
         <checkstyle.plugin.version>3.6.0</checkstyle.plugin.version>
