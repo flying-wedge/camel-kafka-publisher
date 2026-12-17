@@ -21,7 +21,7 @@
         <!-- Reproducible builds: fixed timestamp instead of wall-clock time. -->
         <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
         <cyclonedx.version>2.9.3</cyclonedx.version>
-        <surefire.version>3.6.1</surefire.version>
+        <surefire.version>3.7.0</surefire.version>
         <dependency-check.version>13.0.0</dependency-check.version>
         <jackson2.version>2.23</jackson2.version>
         <jackson2-databind.version>2.23.0</jackson2-databind.version>
