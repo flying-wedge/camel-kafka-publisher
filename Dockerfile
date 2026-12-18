@@ -12,11 +12,17 @@ COPY pom.xml .
 # PMD, SpotBugs and RAT are bound to `verify`, so `package` needs only the POM
 # and sources (no config directory) for the image build.
 RUN --mount=type=cache,target=/root/.m2/repository \
-    mvn -B -ntp -DskipTests dependency:go-offline
+    mvn -B -ntp -DskipTests \
+        -Daether.connector.http.retryHandler.count=6 \
+        -Daether.connector.http.maxConnectionsPerRoute=5 \
+        dependency:go-offline
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2/repository \
-    mvn -B -ntp -DskipTests package
+    mvn -B -ntp -DskipTests \
+        -Daether.connector.http.retryHandler.count=6 \
+        -Daether.connector.http.maxConnectionsPerRoute=5 \
+        package
 
 # Optional stage carrying a jar built and verified OUTSIDE Docker. The release
 # workflow builds the exact artifact it attests, then selects this stage with

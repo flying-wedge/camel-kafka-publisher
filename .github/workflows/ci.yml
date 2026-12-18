@@ -291,7 +291,7 @@ jobs:
       # Playwright is a test-scoped dependency: exec:java must use the test
       # classpath or the CLI class is not found.
       - name: Install ${{ matrix.name }} for Playwright
-        run: ./mvnw -B -ntp -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install --with-deps ${{ matrix.engine }}"
+        run: ./mvnw -B -ntp -q org.codehaus.mojo:exec-maven-plugin:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install --with-deps ${{ matrix.engine }}"
 
       - name: Run browser test (${{ matrix.name }})
         run: ./mvnw -B -ntp -DexcludedGroups= -Dgroups=browser -Dtest='${{ matrix.tests }}' -Dbrowser=${{ matrix.engine }} -DskipDockerTests=${{ matrix.skipDockerTests }} -Djacoco.skip=true test
