@@ -41,7 +41,7 @@ FROM ${JAR_SOURCE} AS jar-source
 # when the upstream tag moves; `apt-get upgrade` then applies the latest Ubuntu
 # security patches (for example glibc CVE-2026-136270) without waiting for a
 # new Temurin tag.
-FROM eclipse-temurin:25-jre-jammy@sha256:1c6798886da1ae157e6c751cedb80eacf15d883e651ffe9acdcc534c19f482de
+FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0
 WORKDIR /app
 
 ARG APP_VERSION=1.0.0-SNAPSHOT
